@@ -45,8 +45,12 @@ class TyphurDeviceState:
 
     def update_from_rest(self, cmd_data: dict[str, Any]) -> None:
         """Apply the cloud's last known state, which may itself be old."""
-        if self.is_actively_cooking and cmd_data == self.raw:
-            # Counters move during a cook, so this is a snapshot, not news.
+        if (
+            self.is_in_cook_session
+            and self.cooking_state in (1, 3)
+            and cmd_data == self.raw
+        ):
+            # Counters move while preheating or cooking, so this is a snapshot, not news.
             if self.is_stale():
                 self.reachable = False
             return
@@ -251,7 +255,11 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         current = self.data or {}
         # With MQTT up, only silent fryers need REST; its answer may be older
         # than what the others have already reported.
-        silent = [s for s in current.values() if not self._mqtt_connected or s.is_stale()]
+        silent = [
+            s
+            for s in current.values()
+            if not self._mqtt_connected or not s.reachable or s.is_stale()
+        ]
         if current and not silent:
             return current
 
@@ -287,6 +295,10 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             # else: MQTT has reported something newer than REST
             result[dev.device_id] = state
 
+        # A fryer that reports over MQTT exists even if the list omits it.
+        for device_id, state in current.items():
+            if state not in silent or state.last_updated > started:
+                result.setdefault(device_id, state)
         return result
 
     # ── MQTT message handler ──────────────────────────────────────────────
@@ -384,7 +396,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             # Writing cert files and tls_set() block; keep them off the loop.
             await self.hass.async_add_executor_job(self._mqtt.start)
         except TyphurAuthError:
-            self._handle_auth_failure()
+            raise
         except Exception as err:  # noqa: BLE001
             self._log_outage(err)
 
@@ -437,6 +449,11 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             await asyncio.sleep(delay)
             if self._mqtt_connected or self._auth_failed:
                 return
-            self._log_outage("still disconnected")
-            await self._start_mqtt()
+            if delay > MQTT_INITIAL_RECONNECT_DELAY:
+                self._log_outage("still disconnected")
+            try:
+                await self._start_mqtt()
+            except TyphurAuthError:
+                self._handle_auth_failure()
+                return
             delay = min(delay * 2, MQTT_MAX_RECONNECT_DELAY)

@@ -381,6 +381,25 @@ async def test_password_change_while_running(hass, cloud, caplog):
     assert "update listener" not in caplog.text
 
 
+async def test_password_rejected_while_starting_mqtt(hass, cloud):
+    cloud.cert_error = TyphurAuthError("no")
+    entry = await setup(hass)
+    assert entry.state is ConfigEntryState.SETUP_ERROR  # waits, does not retry
+    assert len(hass.config_entries.flow.async_progress()) == 1
+
+
+async def test_idle_fryer_returns_right_after_an_outage(hass, cloud):
+    cloud.raw[1]["lastStatusCmd"]["cmdData"] = {"globalStatus": "online"}
+    entry = await setup(hass)
+    c = entry.runtime_data
+    with patch.object(c._api, "async_get_devices", side_effect=TyphurApiError("x")):
+        await c.async_refresh()
+    assert hass.states.get("sensor.dome_status").state == "unavailable"
+    c._handle_mqtt_connected()  # an idle fryer pushes nothing
+    await c.async_refresh()
+    assert hass.states.get("sensor.dome_status").state == "standby"
+
+
 async def test_rejected_password_ends_mqtt_recovery(hass, cloud):
     entry = await setup(hass)
     c = entry.runtime_data
@@ -410,6 +429,11 @@ async def test_silent_fryer_does_not_affect_the_other(hass, cloud):
     assert s("sensor.second_remaining_time") == "50"
 
     c.data["333"].last_updated -= 61
+    dome = cloud.raw.pop(1)
+    await c.async_refresh()  # the list omits the fryer that is reporting
+    assert s("sensor.dome_status") == "done"
+    cloud.raw.insert(1, dome)
+
     with patch.object(c._api, "async_get_devices", side_effect=TyphurApiError("x")):
         await c.async_refresh()
     assert (s("sensor.dome_status"), s("sensor.second_status")) == ("done", "unavailable")
@@ -432,7 +456,7 @@ async def test_empty_report_is_ignored(hass, cloud):
     entry = await setup(hass)
     entry.runtime_data.handle_mqtt_message(
         "device/AF04/222/pub",
-        {"cmdType": "AF04:status:report", "deviceId": None, "cmdData": None},
+        {"cmdType": "AF04:status:report", "deviceId": 222, "cmdData": None},
     )
     assert hass.states.get("sensor.dome_status").state == "cooking"
 

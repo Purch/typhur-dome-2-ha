@@ -122,7 +122,9 @@ class TyphurConfigFlow(ConfigFlow, domain=DOMAIN):
                 **entry.data,
                 **user_input,
             }
-            if error := await _async_validate(self.hass, data):
+            error = await _async_validate(self.hass, data)
+            # With no devices the login still worked; Reconfigure fixes the country.
+            if error and error != "no_devices":
                 errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(entry, data=data)

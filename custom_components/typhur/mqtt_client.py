@@ -6,7 +6,7 @@ import logging
 import os
 import ssl
 import tempfile
-import time
+import threading
 from collections.abc import Callable
 from typing import Any
 
@@ -45,21 +45,35 @@ class TyphurMqttClient:
         self._client = None
         self._connected = False
         self._tmpdir: tempfile.TemporaryDirectory | None = None
+        # start() and stop() run in executor threads and may overlap.
+        self._lifecycle_lock = threading.Lock()
+        self._closed = False
 
     # ── Public API ────────────────────────────────────────────────────────
 
     def start(self) -> None:
-        """Connect and start the background I/O loop."""
-        self._tmpdir = tempfile.TemporaryDirectory()
-        self._client = self._build_client()
-        self._client.connect_async(self._creds.endpoint, self._creds.port, keepalive=60)
-        self._client.loop_start()
+        """Connect and start the background I/O loop, unless already stopped."""
+        with self._lifecycle_lock:
+            if self._closed:
+                return
+            self._tmpdir = tempfile.TemporaryDirectory()
+            self._client = self._build_client()
+            self._client.connect_async(
+                self._creds.endpoint, self._creds.port, keepalive=60
+            )
+            self._client.loop_start()
         _LOGGER.debug(
             "Typhur MQTT: connecting to %s:%s", self._creds.endpoint, self._creds.port
         )
 
     def stop(self) -> None:
-        """Disconnect and stop the background thread."""
+        """Disconnect for good; a stopped client cannot be started again."""
+        # Set before taking the lock so queued callbacks are dropped at once.
+        self._closed = True
+        with self._lifecycle_lock:
+            self._teardown()
+
+    def _teardown(self) -> None:
         if self._client:
             # Detach callbacks BEFORE tearing down. Otherwise the disconnect()
             # we are about to call fires on_disconnect → on_disconnected, which
@@ -79,13 +93,6 @@ class TyphurMqttClient:
             self._tmpdir.cleanup()
             self._tmpdir = None
         self._connected = False
-
-    def update_credentials(self, creds: MqttCredentials, topics: list[str]) -> None:
-        """Replace credentials and reconnect (used on token/cert refresh)."""
-        self._creds = creds
-        self._topics = topics
-        self.stop()
-        self.start()
 
     @property
     def connected(self) -> bool:
@@ -171,6 +178,15 @@ class TyphurMqttClient:
     def _on_disconnect_v1(self, client, userdata, rc):
         self._handle_disconnected(rc)
 
+    def _dispatch(self, callback: Callable[..., None], *args: Any) -> None:
+        """Run a callback on the event loop, unless stopped in the meantime."""
+
+        def run() -> None:
+            if not self._closed:
+                callback(*args)
+
+        self._loop.call_soon_threadsafe(run)
+
     # ── Shared logic ──────────────────────────────────────────────────────
 
     def _handle_connected(self, client) -> None:
@@ -182,7 +198,7 @@ class TyphurMqttClient:
             client.subscribe(topic, qos=1)
             _LOGGER.debug("Typhur MQTT subscribed → %s", topic)
         if self._on_connected:
-            self._loop.call_soon_threadsafe(self._on_connected)
+            self._dispatch(self._on_connected)
 
     def _handle_disconnected(self, reason) -> None:
         # Only notify (and warn) on a real connected → disconnected transition.
@@ -196,7 +212,7 @@ class TyphurMqttClient:
             return
         _LOGGER.warning("Typhur MQTT disconnected: %s", reason)
         if self._on_disconnected:
-            self._loop.call_soon_threadsafe(self._on_disconnected)
+            self._dispatch(self._on_disconnected)
 
     def _on_message_cb(self, client, userdata, msg) -> None:
         """Called in paho's thread — dispatch to HA event loop."""
@@ -208,6 +224,4 @@ class TyphurMqttClient:
             _LOGGER.debug("Typhur MQTT: non-JSON message on %s", msg.topic)
             return
 
-        self._loop.call_soon_threadsafe(
-            self._on_message, msg.topic, payload
-        )
+        self._dispatch(self._on_message, msg.topic, payload)

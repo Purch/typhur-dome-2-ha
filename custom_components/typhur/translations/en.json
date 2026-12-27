@@ -60,7 +60,8 @@
           "cooking": "Cooking",
           "paused": "Paused",
           "done": "Done",
-          "cooling": "Cooling"
+          "cooling": "Cooling",
+          "error": "Error"
         }
       },
       "top_temperature": {

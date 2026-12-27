@@ -3,6 +3,7 @@
 import asyncio
 from copy import deepcopy
 import ssl
+import threading
 from unittest.mock import MagicMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
@@ -56,7 +57,6 @@ class Cloud:
             return {"token": f"t{len(self.calls)}"}
         if self.expired:
             self.expired -= 1
-            client._token = None
             raise TyphurAuthError("52")
         if path.endswith("bind/list"):
             return deepcopy(self.raw) if client._x_region == "FI" else []
@@ -151,20 +151,21 @@ async def test_reconnect_keeps_retrying(hass, cloud):
     c._reconnect_task.cancel()  # skip the start-up check, still in its 5 s wait
     await asyncio.sleep(0)
     cloud.cert_error = TyphurApiError("down")
-    client = cloud.mqtt.return_value
+    created = cloud.mqtt.call_count
     with (
         patch.object(coord_mod, "MQTT_INITIAL_RECONNECT_DELAY", 0.01),
         patch.object(coord_mod, "MQTT_MAX_RECONNECT_DELAY", 0.02),
     ):
         c._handle_mqtt_disconnected()
         await asyncio.sleep(0.1)
-        assert not client.update_credentials.called
-        client.update_credentials.side_effect = lambda *a: hass.loop.call_soon_threadsafe(
-            c._handle_mqtt_connected
+        assert cloud.mqtt.call_count == created
+        cloud.mqtt.return_value.start.side_effect = (
+            lambda: hass.loop.call_soon_threadsafe(c._handle_mqtt_connected)
         )
         cloud.cert_error = None
         await asyncio.sleep(0.2)
-    client.update_credentials.assert_called_once()
+    assert cloud.mqtt.call_count == created + 1
+    cloud.mqtt.return_value.stop.assert_called_once()
     assert c._reconnect_task.done()
 
 
@@ -175,7 +176,7 @@ async def test_first_connection_failure_gets_new_certificates(hass, cloud):
     ):
         entry = await setup(hass)  # the client never reports a connection
         await asyncio.sleep(0.1)
-    assert cloud.mqtt.return_value.update_credentials.called
+    assert cloud.mqtt.call_count > 1
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
@@ -228,3 +229,127 @@ def test_broker_certificate_is_verified():
         client = MagicMock()
         c._configure_tls(client)
     assert client.tls_set.call_args.kwargs["cert_reqs"] == ssl.CERT_REQUIRED
+
+
+async def test_failed_rest_makes_entities_unavailable_until_mqtt_returns(hass, cloud):
+    entry = await setup(hass)
+    c = entry.runtime_data
+    c._handle_mqtt_connected()
+    c.data["222"].last_updated -= 61
+    with patch.object(TyphurApiClient, "async_get_devices", side_effect=TyphurApiError("x")):
+        await c.async_refresh()
+    assert hass.states.get("sensor.dome_status").state == "unavailable"
+    report(entry)
+    assert hass.states.get("sensor.dome_status").state == "cooking"
+
+
+async def test_late_rest_answer_does_not_replace_newer_report(hass, cloud):
+    entry = await setup(hass)
+    c = entry.runtime_data
+    c.data["222"].last_updated -= 61
+    real = c._api.async_get_devices
+
+    async def slow():
+        devices = await real()  # still "cooking"
+        await asyncio.sleep(0.05)
+        report(entry, cookingState=4)
+        return devices
+
+    with patch.object(c._api, "async_get_devices", slow):
+        await c.async_refresh()
+    assert hass.states.get("sensor.dome_status").state == "done"
+
+
+async def test_reports_do_not_postpone_the_poll_timer(hass, cloud):
+    entry = await setup(hass)
+    timer = entry.runtime_data._unsub_refresh
+    assert timer is not None
+    report(entry)
+    assert entry.runtime_data._unsub_refresh is timer
+
+
+async def test_simultaneous_expiry_logs_in_once():
+    client = TyphurApiClient("a", "b", "eu", "FI")
+    client._token = "old"
+    logins = 0
+
+    async def request(method, path, body="{}", token=None):
+        nonlocal logins
+        await asyncio.sleep(0.01)
+        if path.endswith("login"):
+            logins += 1
+            return {"token": f"new{logins}"}
+        if token == "old":
+            raise TyphurAuthError("52")
+        return token
+
+    with patch.object(client, "_request", request):
+        assert await asyncio.gather(
+            *(client._authed_request("/x") for _ in range(3))
+        ) == ["new1"] * 3
+    assert logins == 1
+
+
+async def test_recovered_connection_is_not_replaced(hass, cloud):
+    entry = await setup(hass)
+    c = entry.runtime_data
+    created = cloud.mqtt.call_count
+
+    async def certs():
+        c._handle_mqtt_connected()
+        return CREDS
+
+    with patch.object(c._api, "async_get_mqtt_certs", certs):
+        await c._start_mqtt()
+    assert cloud.mqtt.call_count == created
+    assert not cloud.mqtt.return_value.stop.called
+
+
+async def test_unload_while_client_is_starting_leaves_nothing_running(hass, cloud):
+    """Use the real wrapper: stop() must win over a start() still in progress."""
+    building, release, paho = threading.Event(), threading.Event(), MagicMock()
+
+    def build(self):
+        building.set()
+        release.wait(5)
+        return paho
+
+    entry = await setup(hass)
+    c = entry.runtime_data
+    with (
+        patch.object(coord_mod, "TyphurMqttClient", TyphurMqttClient),
+        patch.object(TyphurMqttClient, "_build_client", build),
+        patch.object(coord_mod, "MQTT_INITIAL_RECONNECT_DELAY", 0),
+    ):
+        c._reconnect_task.cancel()
+        await asyncio.sleep(0)
+        c._handle_mqtt_disconnected()
+        await hass.async_add_executor_job(building.wait, 5)
+        unload = hass.async_create_task(hass.config_entries.async_unload(entry.entry_id))
+        await asyncio.sleep(0.05)
+        release.set()
+        assert await unload
+    paho.loop_start.assert_called_once()
+    paho.loop_stop.assert_called_once()
+    c._handle_mqtt_disconnected()
+    assert c._reconnect_task is None
+
+
+async def test_stopped_client_drops_callbacks_and_cannot_start():
+    calls = []
+    client = TyphurMqttClient(asyncio.get_running_loop(), CREDS, [], None)
+    client._dispatch(calls.append, 1)
+    client.stop()
+    await asyncio.sleep(0)
+    assert calls == []
+    with patch.object(client, "_build_client") as build:
+        client.start()
+    build.assert_not_called()
+
+
+async def test_entry_from_first_version_still_loads(hass, cloud):
+    old = {k: v for k, v in DATA.items() if k != "country"}
+    with patch.object(coord_mod.TyphurCoordinator, "async_config_entry_first_refresh"):
+        entry = await setup(hass, old)
+    assert entry.state is ConfigEntryState.LOADED
+    assert entry.runtime_data._api._x_region == "NO"

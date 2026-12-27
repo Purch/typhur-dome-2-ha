@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -57,6 +58,28 @@ class TyphurApiError(Exception):
     """Raised for non-auth API errors."""
 
 
+def _p12_to_pem(p12_bytes: bytes, password: bytes) -> tuple[str, str, str]:
+    """Convert a PKCS#12 bundle to (cert_pem, key_pem, ca_pem)."""
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        NoEncryption,
+        PrivateFormat,
+        pkcs12,
+    )
+
+    private_key, certificate, extra_certs = pkcs12.load_key_and_certificates(
+        p12_bytes, password
+    )
+    if private_key is None or certificate is None:
+        raise TyphurApiError("Certificate bundle has no key or certificate")
+    cert_pem = certificate.public_bytes(Encoding.PEM).decode()
+    key_pem = private_key.private_bytes(
+        Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
+    ).decode()
+    ca_pem = "".join(c.public_bytes(Encoding.PEM).decode() for c in extra_certs)
+    return cert_pem, key_pem, ca_pem
+
+
 class TyphurApiClient:
     """Async REST client for the Typhur cloud API."""
 
@@ -67,6 +90,7 @@ class TyphurApiClient:
         self._api_base = TYPHUR_API_BY_REGION[region]
         self._x_region = country.upper()
         self._token: str | None = None
+        self._login_lock = asyncio.Lock()
         self._session: aiohttp.ClientSession | None = None
 
     # ── Session management ────────────────────────────────────────────────
@@ -110,6 +134,17 @@ class TyphurApiClient:
 
     async def async_login(self) -> str:
         """Login and return a fresh token. Raises TyphurAuthError on failure."""
+        async with self._login_lock:
+            return await self._login()
+
+    async def _renew_token(self, rejected: str | None) -> str:
+        """Replace a rejected token, sharing the login between callers."""
+        async with self._login_lock:
+            if self._token and self._token != rejected:
+                return self._token
+            return await self._login()
+
+    async def _login(self) -> str:
         md5_pw = hashlib.md5(self._password.encode()).hexdigest()
         body = json.dumps(
             {"accountName": self._email, "accountPassword": md5_pw, "deviceInfo": "HomeAssistant"},
@@ -122,9 +157,7 @@ class TyphurApiClient:
 
     async def async_ensure_token(self) -> str:
         """Return the cached token, logging in if we don't have one."""
-        if not self._token:
-            await self.async_login()
-        return self._token  # type: ignore[return-value]
+        return self._token or await self._renew_token(None)
 
     # ── Device list ───────────────────────────────────────────────────────
 
@@ -196,32 +229,24 @@ class TyphurApiClient:
         self, url: str, password: bytes
     ) -> tuple[str, str, str]:
         """Download a PKCS#12 bundle and extract (cert_pem, key_pem, ca_pem)."""
-        from cryptography.hazmat.primitives.serialization import (
-            Encoding,
-            NoEncryption,
-            PrivateFormat,
-            pkcs12,
-        )
-
         assert self._session is not None
-        async with self._session.get(url, timeout=aiohttp.ClientTimeout(total=15)) as resp:
-            resp.raise_for_status()
-            p12_bytes = await resp.read()
+        try:
+            async with self._session.get(
+                url, timeout=aiohttp.ClientTimeout(total=15)
+            ) as resp:
+                resp.raise_for_status()
+                p12_bytes = await resp.read()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            # The original error may contain the URL, which can grant access.
+            status = getattr(err, "status", None)
+            raise TyphurApiError(
+                f"Certificate download failed: {type(err).__name__} (status {status})"
+            ) from None
 
-        private_key, certificate, extra_certs = pkcs12.load_key_and_certificates(
-            p12_bytes, password
+        # Key handling is CPU-bound; keep it off the event loop.
+        return await asyncio.get_running_loop().run_in_executor(
+            None, _p12_to_pem, p12_bytes, password
         )
-
-        cert_pem = certificate.public_bytes(Encoding.PEM).decode()
-        key_pem = private_key.private_bytes(
-            Encoding.PEM, PrivateFormat.PKCS8, NoEncryption()
-        ).decode()
-        ca_pem = (
-            "".join(c.public_bytes(Encoding.PEM).decode() for c in extra_certs)
-            if extra_certs
-            else ""
-        )
-        return cert_pem, key_pem, ca_pem
 
     # ── Internal HTTP helpers ─────────────────────────────────────────────
 
@@ -232,7 +257,7 @@ class TyphurApiClient:
             return await self._request("POST", path, token=token)
         except TyphurAuthError:
             _LOGGER.debug("Typhur token rejected, logging in again")
-            token = await self.async_login()
+            token = await self._renew_token(token)
             return await self._request("POST", path, token=token)
 
     async def _request(
@@ -256,15 +281,18 @@ class TyphurApiClient:
         url = f"{self._api_base}{path}"
 
         assert self._session is not None
-        async with self._session.request(
-            method,
-            url,
-            headers=headers,
-            data=body,
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as resp:
-            resp.raise_for_status()
-            payload = await resp.json()
+        try:
+            async with self._session.request(
+                method,
+                url,
+                headers=headers,
+                data=body,
+                timeout=aiohttp.ClientTimeout(total=15),
+            ) as resp:
+                resp.raise_for_status()
+                payload = await resp.json()
+        except (aiohttp.ClientError, TimeoutError) as err:
+            raise TyphurApiError(f"{path} failed: {type(err).__name__}") from err
 
         code = payload.get("code")
         if code == API_CODE_OK:
@@ -274,6 +302,5 @@ class TyphurApiClient:
         _LOGGER.debug("Typhur API %s %s → code=%s msg=%s", method, path, code, msg)
 
         if code in (API_CODE_TOKEN_EXPIRED, "1", "401"):
-            self._token = None
             raise TyphurAuthError(f"Authentication failed (code {code}): {msg}")
         raise TyphurApiError(f"API error (code {code}): {msg}")

@@ -31,7 +31,7 @@ class TyphurEntity(CoordinatorEntity[TyphurCoordinator]):
     @property
     def available(self) -> bool:
         state = self._state
-        if state is None:
+        if not super().available or state is None:
             return False
         return state.global_status != "offline"
 

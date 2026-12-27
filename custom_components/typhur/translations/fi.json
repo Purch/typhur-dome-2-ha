@@ -60,7 +60,8 @@
           "cooking": "Kypsentää",
           "paused": "Tauolla",
           "done": "Valmis",
-          "cooling": "Jäähtyy"
+          "cooling": "Jäähtyy",
+          "error": "Virhe"
         }
       },
       "top_temperature": {

@@ -189,6 +189,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         self._refresh_lock = asyncio.Lock()
         # The single recovery task; it owns the back-off (5s → … → 300s).
         self._reconnect_task: asyncio.Task[None] | None = None
+        self._closing = False
 
     # ── Setup / teardown ──────────────────────────────────────────────────
 
@@ -204,6 +205,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
 
     async def async_shutdown(self) -> None:
         """Clean up connections."""
+        self._closing = True
         await super().async_shutdown()
         if self._reconnect_task:
             self._reconnect_task.cancel()
@@ -229,6 +231,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             return self.data
 
         _LOGGER.debug("Typhur: MQTT down or silent, polling REST")
+        started = time.monotonic()
         try:
             await self._maybe_refresh_token()
             devices = await self._api.async_get_devices()
@@ -239,8 +242,12 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
 
         result: dict[str, TyphurDeviceState] = {}
         for dev in devices:
-            state = (self.data or {}).get(dev.device_id) or TyphurDeviceState(dev)
-            state.update(dev.last_state)
+            state = (self.data or {}).get(dev.device_id)
+            if state is None:
+                state = TyphurDeviceState(dev)
+            elif state.last_updated <= started:
+                state.update(dev.last_state)
+            # else: MQTT reported during the request and is newer than REST
             result[dev.device_id] = state
 
         return result
@@ -284,7 +291,10 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             return
 
         current.update(cmd_data)
-        self.async_set_updated_data({**self.data, device_id: current})
+        # Not async_set_updated_data(): it restarts the poll timer, so a busy
+        # fryer would keep postponing the stale check of a silent one.
+        self.last_update_success = True
+        self.async_update_listeners()
 
     # ── Internal helpers ──────────────────────────────────────────────────
 
@@ -326,21 +336,21 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
 
         try:
             self._creds = await self._api.async_get_mqtt_certs()
-            if self._mqtt is None:
-                self._mqtt = TyphurMqttClient(
-                    hass_loop=self.hass.loop,
-                    creds=self._creds,
-                    topics=topics,
-                    on_message=self.handle_mqtt_message,
-                    on_connected=self._handle_mqtt_connected,
-                    on_disconnected=self._handle_mqtt_disconnected,
-                )
-                # Writing cert files and tls_set() block; keep them off the loop.
-                await self.hass.async_add_executor_job(self._mqtt.start)
-            else:
-                await self.hass.async_add_executor_job(
-                    self._mqtt.update_credentials, self._creds, topics
-                )
+            if self._closing or self._mqtt_connected:
+                return  # paho recovered by itself while we fetched certificates
+            if old := self._mqtt:
+                await self.hass.async_add_executor_job(old.stop)
+                self._mqtt_connected = False
+            self._mqtt = TyphurMqttClient(
+                hass_loop=self.hass.loop,
+                creds=self._creds,
+                topics=topics,
+                on_message=self.handle_mqtt_message,
+                on_connected=self._handle_mqtt_connected,
+                on_disconnected=self._handle_mqtt_disconnected,
+            )
+            # Writing cert files and tls_set() block; keep them off the loop.
+            await self.hass.async_add_executor_job(self._mqtt.start)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Typhur: could not start MQTT, using REST polling: %s", err)
 
@@ -355,7 +365,9 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
 
     def _schedule_reconnect(self) -> None:
         """Start the recovery task unless one is already running."""
-        if self._reconnect_task and not self._reconnect_task.done():
+        if self._closing or (
+            self._reconnect_task and not self._reconnect_task.done()
+        ):
             return
         self._reconnect_task = self.hass.async_create_background_task(
             self._reconnect_mqtt(), name="typhur_mqtt_reconnect"

@@ -83,7 +83,6 @@ BASKET_OUT = 1
 MQTT_INITIAL_RECONNECT_DELAY = 5       # seconds before first reconnect attempt
 MQTT_MAX_RECONNECT_DELAY = 300         # cap for exponential back-off (5 minutes)
 TOKEN_REFRESH_INTERVAL = 82800         # refresh token every 23 hours
-CERT_REFRESH_INTERVAL = 82800          # refresh MQTT certs every 23 hours
 FALLBACK_POLL_INTERVAL = 30            # REST poll interval while MQTT is down
 # MQTT can be connected while the fryer itself is silent (unplugged, off Wi-Fi).
 # Ask REST for the state when no report has arrived for this long.

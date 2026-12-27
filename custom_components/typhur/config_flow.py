@@ -80,13 +80,13 @@ class TyphurConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
 
         country = self.hass.config.country
+        in_europe = self.hass.config.time_zone.startswith("Europe/")
         schema = vol.Schema(
             {
                 vol.Required(CONF_EMAIL): str,
                 vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR,
                 vol.Required(
-                    CONF_REGION,
-                    default="eu" if country not in (None, "US", "CA") else DEFAULT_REGION,
+                    CONF_REGION, default="eu" if in_europe else DEFAULT_REGION
                 ): vol.In(list(TYPHUR_API_BY_REGION)),
                 vol.Required(CONF_COUNTRY, default=country or "US"): CountrySelector(),
             }

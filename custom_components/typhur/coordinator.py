@@ -197,8 +197,10 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         await self._api.async_init()
         await self._refresh_token()
         await self._discover_devices()
-        if not await self._start_mqtt():
-            self._schedule_reconnect()
+        await self._start_mqtt()
+        # Also covers a first connection that never succeeds: paho reports no
+        # disconnect for it. The task ends as soon as MQTT is up.
+        self._schedule_reconnect()
 
     async def async_shutdown(self) -> None:
         """Clean up connections."""
@@ -315,12 +317,12 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         self.async_set_updated_data(states)
         _LOGGER.debug("Typhur: discovered %d device(s)", len(devices))
 
-    async def _start_mqtt(self) -> bool:
-        """Fetch fresh credentials and (re)start MQTT. Return False on failure."""
+    async def _start_mqtt(self) -> None:
+        """Fetch fresh credentials and (re)start MQTT; REST polling covers failures."""
         topics = [t for dev in self._devices for t in dev.sub_topics]
         if not topics:
             _LOGGER.warning("Typhur: no MQTT topics found, relying on REST polling")
-            return True
+            return
 
         try:
             self._creds = await self._api.async_get_mqtt_certs()
@@ -341,8 +343,6 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
                 )
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("Typhur: could not start MQTT, using REST polling: %s", err)
-            return False
-        return True
 
     def _handle_mqtt_connected(self) -> None:
         self._mqtt_connected = True

@@ -148,6 +148,8 @@ async def test_reconnect_keeps_retrying(hass, cloud):
     entry = await setup(hass)
     c = entry.runtime_data
     c._handle_mqtt_connected()
+    c._reconnect_task.cancel()  # skip the start-up check, still in its 5 s wait
+    await asyncio.sleep(0)
     cloud.cert_error = TyphurApiError("down")
     client = cloud.mqtt.return_value
     with (
@@ -164,6 +166,17 @@ async def test_reconnect_keeps_retrying(hass, cloud):
         await asyncio.sleep(0.2)
     client.update_credentials.assert_called_once()
     assert c._reconnect_task.done()
+
+
+async def test_first_connection_failure_gets_new_certificates(hass, cloud):
+    with (
+        patch.object(coord_mod, "MQTT_INITIAL_RECONNECT_DELAY", 0.01),
+        patch.object(coord_mod, "MQTT_MAX_RECONNECT_DELAY", 0.02),
+    ):
+        entry = await setup(hass)  # the client never reports a connection
+        await asyncio.sleep(0.1)
+    assert cloud.mqtt.return_value.update_credentials.called
+    assert await hass.config_entries.async_unload(entry.entry_id)
 
 
 async def test_unload_cancels_reconnect(hass, cloud):
@@ -195,6 +208,7 @@ async def test_api_down_retries(hass, cloud):
 
 async def test_config_flow(hass, cloud):
     hass.config.country = "FI"
+    await hass.config.async_set_time_zone("Europe/Helsinki")
     res = await hass.config_entries.flow.async_init(DOMAIN, context={"source": "user"})
     assert res["data_schema"]({"email": "x", "password": "y"})["country"] == "FI"
     assert res["data_schema"]({"email": "x", "password": "y"})["region"] == "eu"

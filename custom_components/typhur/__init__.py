@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 
 from .api import TyphurApiClient, TyphurAuthError, TyphurApiError
-from .const import CONF_REGION, DOMAIN
+from .const import CONF_COUNTRY, CONF_REGION, DEFAULT_COUNTRY_BY_REGION
 from .coordinator import TyphurCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -20,19 +20,32 @@ PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.BINARY_SENSOR]
 type TyphurConfigEntry = ConfigEntry[TyphurCoordinator]
 
 
+async def _async_start(coordinator: TyphurCoordinator) -> None:
+    """Start the coordinator; release its connections if that fails."""
+    try:
+        await coordinator.async_setup()
+        await coordinator.async_config_entry_first_refresh()
+    except BaseException:
+        await coordinator.async_shutdown()
+        raise
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: TyphurConfigEntry) -> bool:
     """Set up Typhur from a config entry."""
     api = TyphurApiClient(
         email=entry.data[CONF_EMAIL],
         password=entry.data[CONF_PASSWORD],
         region=entry.data[CONF_REGION],
+        country=entry.data.get(
+            CONF_COUNTRY, DEFAULT_COUNTRY_BY_REGION[entry.data[CONF_REGION]]
+        ),
     )
 
-    coordinator = TyphurCoordinator(hass, api)
+    coordinator = TyphurCoordinator(hass, entry, api)
 
     try:
-        await coordinator.async_setup()
-    except ConfigEntryAuthFailed:
+        await _async_start(coordinator)
+    except (ConfigEntryAuthFailed, ConfigEntryNotReady):
         raise
     except TyphurAuthError as err:
         raise ConfigEntryAuthFailed(str(err)) from err
@@ -41,9 +54,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: TyphurConfigEntry) -> bo
     except Exception as err:  # noqa: BLE001
         _LOGGER.exception("Unexpected error setting up Typhur entry")
         raise ConfigEntryNotReady(str(err)) from err
-
-    # Perform an initial data fetch so platforms have data before loading
-    await coordinator.async_config_entry_first_refresh()
 
     entry.runtime_data = coordinator
 

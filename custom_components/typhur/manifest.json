@@ -3,7 +3,7 @@
   "name": "Typhur Dome 2",
   "codeowners": [],
   "config_flow": true,
-  "documentation": "https://github.com/skontzias1/typhur-dome-2-ha",
+  "documentation": "https://github.com/Purch/typhur-dome-2-ha",
   "integration_type": "device",
   "iot_class": "cloud_push",
   "loggers": ["typhur"],
@@ -11,5 +11,5 @@
     "paho-mqtt>=1.6.1",
     "cryptography>=38.0.0"
   ],
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

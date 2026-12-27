@@ -18,8 +18,8 @@ from .const import (
     APP_ID,
     APP_VERSION,
     SIGN_CONSTANT,
+    SUPPORTED_DEVICE_TYPE,
     TYPHUR_API_BY_REGION,
-    X_REGION_BY_REGION,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,12 +60,12 @@ class TyphurApiError(Exception):
 class TyphurApiClient:
     """Async REST client for the Typhur cloud API."""
 
-    def __init__(self, email: str, password: str, region: str) -> None:
+    def __init__(self, email: str, password: str, region: str, country: str) -> None:
         self._email = email
         self._password = password
         self._region = region
         self._api_base = TYPHUR_API_BY_REGION[region]
-        self._x_region = X_REGION_BY_REGION[region]
+        self._x_region = country.upper()
         self._token: str | None = None
         self._session: aiohttp.ClientSession | None = None
 
@@ -129,13 +129,14 @@ class TyphurApiClient:
     # ── Device list ───────────────────────────────────────────────────────
 
     async def async_get_devices(self) -> list[TyphurDevice]:
-        """Return all devices bound to this account."""
-        token = await self.async_ensure_token()
-        data = await self._request("POST", "/app/device/bind/list", token=token)
+        """Return the air fryers bound to this account."""
+        data = await self._authed_request("/app/device/bind/list")
 
         devices: list[TyphurDevice] = []
         for raw in data if isinstance(data, list) else []:
-            last_cmd = raw.get("lastStatusCmd", {})
+            if raw.get("deviceType") != SUPPORTED_DEVICE_TYPE:
+                continue
+            last_cmd = raw.get("lastStatusCmd") or {}
             devices.append(
                 TyphurDevice(
                     device_id=str(raw.get("deviceId", "")),
@@ -143,8 +144,8 @@ class TyphurApiClient:
                     device_type=raw.get("deviceType", ""),
                     device_model=raw.get("deviceModel", ""),
                     device_name=raw.get("deviceName", ""),
-                    sub_topics=raw.get("subTopics", []),
-                    last_state=last_cmd.get("cmdData", {}),
+                    sub_topics=raw.get("subTopics") or [],
+                    last_state=last_cmd.get("cmdData") or {},
                 )
             )
         return devices
@@ -153,8 +154,7 @@ class TyphurApiClient:
 
     async def async_get_mqtt_params(self) -> tuple[str, int]:
         """Return (endpoint, port) for the Typhur MQTT broker."""
-        token = await self.async_ensure_token()
-        entries = await self._request("POST", "/app/dict/list", token=token)
+        entries = await self._authed_request("/app/dict/list")
         for entry in entries if isinstance(entries, list) else []:
             if entry.get("dictKey") == "mqtt_conn_param":
                 params = entry["dictValue"]
@@ -168,9 +168,8 @@ class TyphurApiClient:
         The US API returns a PKCS#12 bundle via a CDN URL; the EU API may
         return raw PEM strings.  Both paths are handled here.
         """
-        token = await self.async_ensure_token()
         endpoint, port = await self.async_get_mqtt_params()
-        cert_data = await self._request("POST", "/app/mqtt/cert/apply", token=token)
+        cert_data = await self._authed_request("/app/mqtt/cert/apply")
 
         client_id = cert_data.get("clientId", f"ha-typhur-{uuid.uuid4().hex[:8]}")
 
@@ -224,7 +223,17 @@ class TyphurApiClient:
         )
         return cert_pem, key_pem, ca_pem
 
-    # ── Internal HTTP helper ──────────────────────────────────────────────
+    # ── Internal HTTP helpers ─────────────────────────────────────────────
+
+    async def _authed_request(self, path: str) -> Any:
+        """POST with the session token; log in again once if it has expired."""
+        token = await self.async_ensure_token()
+        try:
+            return await self._request("POST", path, token=token)
+        except TyphurAuthError:
+            _LOGGER.debug("Typhur token rejected, logging in again")
+            token = await self.async_login()
+            return await self._request("POST", path, token=token)
 
     async def _request(
         self,

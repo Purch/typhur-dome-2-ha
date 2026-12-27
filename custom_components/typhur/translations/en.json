@@ -7,21 +7,31 @@
         "data": {
           "email": "Email address",
           "password": "Password",
-          "region": "Region"
+          "region": "Region",
+          "country": "Account country"
         },
         "data_description": {
-          "region": "Select **US** for accounts created at typhur.com; **EU** for accounts created at typhur.de."
+          "region": "Select **US** for accounts created at typhur.com; **EU** for accounts created at typhur.de.",
+          "country": "Must match the country of your Typhur account; otherwise no devices are found."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Typhur again",
+        "description": "Typhur rejected the saved password for {email}.",
+        "data": {
+          "password": "Password"
         }
       }
     },
     "error": {
       "invalid_auth": "Invalid email or password.",
       "cannot_connect": "Could not connect to the Typhur cloud. Check your internet connection.",
-      "no_devices": "No Typhur devices found on this account.",
+      "no_devices": "No Typhur air fryer found on this account. Check the account country.",
       "unknown": "Unexpected error — check the Home Assistant logs."
     },
     "abort": {
-      "already_configured": "This Typhur account is already configured."
+      "already_configured": "This Typhur account is already configured.",
+      "reauth_successful": "Signed in again."
     }
   },
   "entity": {

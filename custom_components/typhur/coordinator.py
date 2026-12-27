@@ -8,17 +8,19 @@ import time
 from datetime import timedelta
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import MqttCredentials, TyphurApiClient, TyphurAuthError, TyphurApiError, TyphurDevice
 from .const import (
-    CERT_REFRESH_INTERVAL,
     DOMAIN,
     FALLBACK_POLL_INTERVAL,
     MQTT_INITIAL_RECONNECT_DELAY,
     MQTT_MAX_RECONNECT_DELAY,
+    STALE_COOKING_SECONDS,
+    STALE_IDLE_SECONDS,
     TOKEN_REFRESH_INTERVAL,
 )
 from .mqtt_client import TyphurMqttClient
@@ -168,11 +170,13 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
     def __init__(
         self,
         hass: HomeAssistant,
+        entry: ConfigEntry,
         api: TyphurApiClient,
     ) -> None:
         super().__init__(
             hass,
             _LOGGER,
+            config_entry=entry,
             name=DOMAIN,
             update_interval=timedelta(seconds=FALLBACK_POLL_INTERVAL),
         )
@@ -181,13 +185,10 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         self._devices: list[TyphurDevice] = []
         self._creds: MqttCredentials | None = None
         self._token_refreshed_at: float = 0.0
-        self._cert_refreshed_at: float = 0.0
         self._mqtt_connected = False
         self._refresh_lock = asyncio.Lock()
-        # Guards against stacking reconnect tasks; owns the real back-off so a
-        # flapping link escalates 5s → 10s → … → 300s instead of busy-looping.
-        self._reconnecting = False
-        self._reconnect_delay = MQTT_INITIAL_RECONNECT_DELAY
+        # The single recovery task; it owns the back-off (5s → … → 300s).
+        self._reconnect_task: asyncio.Task[None] | None = None
 
     # ── Setup / teardown ──────────────────────────────────────────────────
 
@@ -196,12 +197,19 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         await self._api.async_init()
         await self._refresh_token()
         await self._discover_devices()
-        await self._start_mqtt()
+        if not await self._start_mqtt():
+            self._schedule_reconnect()
 
     async def async_shutdown(self) -> None:
         """Clean up connections."""
+        await super().async_shutdown()
+        if self._reconnect_task:
+            self._reconnect_task.cancel()
+            await asyncio.gather(self._reconnect_task, return_exceptions=True)
+            self._reconnect_task = None
         if self._mqtt:
-            self._mqtt.stop()
+            # stop() joins paho's thread, so keep it off the event loop.
+            await self.hass.async_add_executor_job(self._mqtt.stop)
             self._mqtt = None
         await self._api.async_close()
 
@@ -214,11 +222,11 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         When MQTT is healthy this is effectively a no-op (data comes via push);
         when MQTT is down it becomes the primary data source.
         """
-        if self._mqtt_connected:
+        if self._mqtt_connected and self.data and not self._is_stale():
             # MQTT is live — just return current data without an extra API call
-            return self.data or {}
+            return self.data
 
-        _LOGGER.debug("Typhur: MQTT down, falling back to REST poll")
+        _LOGGER.debug("Typhur: MQTT down or silent, polling REST")
         try:
             await self._maybe_refresh_token()
             devices = await self._api.async_get_devices()
@@ -234,6 +242,15 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             result[dev.device_id] = state
 
         return result
+
+    def _is_stale(self) -> bool:
+        """Return True if some device has not reported for too long."""
+        now = time.monotonic()
+        return any(
+            now - state.last_updated
+            > (STALE_COOKING_SECONDS if state.is_in_cook_session else STALE_IDLE_SECONDS)
+            for state in (self.data or {}).values()
+        )
 
     # ── MQTT message handler ──────────────────────────────────────────────
 
@@ -261,8 +278,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
 
         current = (self.data or {}).get(device_id)
         if current is None:
-            # Unknown device — trigger a re-discovery
-            self.hass.async_create_task(self._discover_devices())
+            _LOGGER.debug("Typhur MQTT: ignoring report from unknown device")
             return
 
         current.update(cmd_data)
@@ -299,76 +315,59 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         self.async_set_updated_data(states)
         _LOGGER.debug("Typhur: discovered %d device(s)", len(devices))
 
-    async def _start_mqtt(self) -> None:
-        try:
-            self._creds = await self._api.async_get_mqtt_certs()
-            self._cert_refreshed_at = time.monotonic()
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Typhur: failed to get MQTT certs, will rely on REST polling: %s", err)
-            return
-
+    async def _start_mqtt(self) -> bool:
+        """Fetch fresh credentials and (re)start MQTT. Return False on failure."""
         topics = [t for dev in self._devices for t in dev.sub_topics]
         if not topics:
-            _LOGGER.warning("Typhur: no MQTT topics found for subscribed devices")
-            return
+            _LOGGER.warning("Typhur: no MQTT topics found, relying on REST polling")
+            return True
 
-        self._mqtt = TyphurMqttClient(
-            hass_loop=self.hass.loop,
-            creds=self._creds,
-            topics=topics,
-            on_message=self.handle_mqtt_message,
-            on_connected=self._handle_mqtt_connected,
-            on_disconnected=self._handle_mqtt_disconnected,
-        )
-        # start() writes cert files and calls paho's tls_set() (blocking cert
-        # loading) — run it in an executor so it never blocks the event loop.
-        await self.hass.async_add_executor_job(self._mqtt.start)
+        try:
+            self._creds = await self._api.async_get_mqtt_certs()
+            if self._mqtt is None:
+                self._mqtt = TyphurMqttClient(
+                    hass_loop=self.hass.loop,
+                    creds=self._creds,
+                    topics=topics,
+                    on_message=self.handle_mqtt_message,
+                    on_connected=self._handle_mqtt_connected,
+                    on_disconnected=self._handle_mqtt_disconnected,
+                )
+                # Writing cert files and tls_set() block; keep them off the loop.
+                await self.hass.async_add_executor_job(self._mqtt.start)
+            else:
+                await self.hass.async_add_executor_job(
+                    self._mqtt.update_credentials, self._creds, topics
+                )
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.warning("Typhur: could not start MQTT, using REST polling: %s", err)
+            return False
+        return True
 
     def _handle_mqtt_connected(self) -> None:
         self._mqtt_connected = True
-        _LOGGER.info("Typhur: MQTT connection established")
+        _LOGGER.debug("Typhur: MQTT connection established")
 
     def _handle_mqtt_disconnected(self) -> None:
         self._mqtt_connected = False
-        # Never stack reconnect attempts — one in-flight task handles recovery
-        # and re-arms itself only if the link is still down after the back-off.
-        if self._reconnecting:
+        _LOGGER.debug("Typhur: MQTT disconnected, using REST polling")
+        self._schedule_reconnect()
+
+    def _schedule_reconnect(self) -> None:
+        """Start the recovery task unless one is already running."""
+        if self._reconnect_task and not self._reconnect_task.done():
             return
-        self._reconnecting = True
-        _LOGGER.warning("Typhur: MQTT disconnected — switching to REST polling")
-        self.hass.async_create_task(self._reconnect_mqtt())
+        self._reconnect_task = self.hass.async_create_background_task(
+            self._reconnect_mqtt(), name="typhur_mqtt_reconnect"
+        )
 
     async def _reconnect_mqtt(self) -> None:
-        """Refresh certs and rebuild MQTT after a disconnect, with back-off."""
-        try:
-            await asyncio.sleep(self._reconnect_delay)
-
-            # paho's loop_start auto-reconnect may have already recovered the
-            # link during the back-off window — if so, don't churn the client.
+        """Retry with back-off and fresh certificates until MQTT is up again."""
+        delay = MQTT_INITIAL_RECONNECT_DELAY
+        while True:
+            # paho reconnects by itself too; give it (and a new client) time.
+            await asyncio.sleep(delay)
             if self._mqtt_connected:
-                self._reconnect_delay = MQTT_INITIAL_RECONNECT_DELAY
                 return
-
-            try:
-                await self._maybe_refresh_token()
-                self._creds = await self._api.async_get_mqtt_certs()
-                self._cert_refreshed_at = time.monotonic()
-                if self._mqtt:
-                    topics = [t for dev in self._devices for t in dev.sub_topics]
-                    # update_credentials() rebuilds the client (cert writes +
-                    # tls_set) — keep that blocking work off the event loop too.
-                    await self.hass.async_add_executor_job(
-                        self._mqtt.update_credentials, self._creds, topics
-                    )
-                self._reconnect_delay = MQTT_INITIAL_RECONNECT_DELAY
-            except Exception as err:  # noqa: BLE001
-                self._reconnect_delay = min(
-                    self._reconnect_delay * 2, MQTT_MAX_RECONNECT_DELAY
-                )
-                _LOGGER.warning(
-                    "Typhur: cert refresh failed, retrying in %ss: %s",
-                    self._reconnect_delay,
-                    err,
-                )
-        finally:
-            self._reconnecting = False
+            await self._start_mqtt()
+            delay = min(delay * 2, MQTT_MAX_RECONNECT_DELAY)

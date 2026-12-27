@@ -141,14 +141,13 @@ class TyphurMqttClient:
                 ca_certs   = ca_path,
                 certfile   = cert_path,
                 keyfile    = key_path,
-                cert_reqs  = ssl.CERT_REQUIRED if ca_path else ssl.CERT_NONE,
-                tls_version= ssl.PROTOCOL_TLS_CLIENT if ca_path else ssl.PROTOCOL_TLS,
+                # Without a bundled CA paho uses the system trust store, which
+                # contains Amazon's roots. Never skip broker verification.
+                cert_reqs  = ssl.CERT_REQUIRED,
+                tls_version= ssl.PROTOCOL_TLS_CLIENT,
             )
         else:
-            context = ssl.create_default_context()
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-            client.tls_set_context(context)
+            client.tls_set_context(ssl.create_default_context())
 
     # ── paho callbacks (v2 API) ───────────────────────────────────────────
 

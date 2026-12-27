@@ -1,12 +1,17 @@
 # Typhur Dome 2 — Home Assistant Integration
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
-[![GitHub Release](https://img.shields.io/github/release/skontzias1/typhur-dome-2-ha.svg)](https://github.com/skontzias1/typhur-dome-2-ha/releases)
+[![GitHub Release](https://img.shields.io/github/release/Purch/typhur-dome-2-ha.svg)](https://github.com/Purch/typhur-dome-2-ha/releases)
 
 > **This is not an official Typhur integration.**
 > It is an independent, community-developed project with no affiliation with or endorsement from Typhur.
 > It reverse-engineers the Typhur cloud API and **requires an active internet connection and Typhur's cloud services** — there is no local/LAN communication path.
 > It may break if Typhur changes their backend without notice.
+
+> **Fork** of [skontzias1/typhur-dome-2-ha](https://github.com/skontzias1/typhur-dome-2-ha) with working EU accounts.
+> Changes in 0.2.0: account country setting, corrected cooking modes, thermometers on the same account are ignored,
+> verified TLS to the MQTT broker, re-login and password renewal, reconnects that keep retrying,
+> REST check when the fryer goes silent, Finnish translation and tests.
 
 Connects the **Typhur Dome 2** air fryer to Home Assistant via cloud MQTT (AWS IoT), exposing real-time cooking state as sensor and binary sensor entities.
 
@@ -16,7 +21,7 @@ Connects the **Typhur Dome 2** air fryer to Home Assistant via cloud MQTT (AWS I
 
 | Device | Model code | Status |
 |--------|-----------|--------|
-| Typhur Dome 2 | AF04 | ✅ Confirmed working |
+| Typhur Dome 2 (sold as AF03 or AF04) | AF04 in the cloud | ✅ Confirmed working (US, EU) |
 | Typhur Dome (original) | TBD | Likely compatible — untested |
 
 Other Typhur devices (Sync thermometers, etc.) use the same cloud stack but are not yet exposed by this integration.
@@ -27,9 +32,9 @@ Other Typhur devices (Sync thermometers, etc.) use the same cloud stack but are 
 
 ### Via HACS (recommended)
 
-[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=skontzias1&repository=typhur-dome-2-ha&category=integration)
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Purch&repository=typhur-dome-2-ha&category=integration)
 
-1. Click the button above, or open HACS → **Integrations** → ⋮ → **Custom repositories** and add `https://github.com/skontzias1/typhur-dome-2-ha` with category **Integration**
+1. Click the button above, or open HACS → **Integrations** → ⋮ → **Custom repositories** and add `https://github.com/Purch/typhur-dome-2-ha` with category **Integration**
 2. Search for **Typhur Dome 2** and install
 3. Restart Home Assistant
 
@@ -51,6 +56,7 @@ Other Typhur devices (Sync thermometers, etc.) use the same cloud stack but are 
    - **Email** — the email address you registered with in the Typhur app
    - **Password** — your Typhur account password
    - **Region** — `us` for accounts created at typhur.com · `eu` for typhur.de
+   - **Account country** — must match the country of your Typhur account, otherwise no devices are found
 4. Click **Submit**
 
 HA will log in, discover your devices, and start listening for updates. All entities appear under **Settings → Devices & Services → Typhur Dome 2**.
@@ -155,7 +161,7 @@ This version is **read-only** — it does not support starting, stopping, pausin
 
 The following mappings were established from live captures of a Typhur Dome 2. They need validation across more cooking modes:
 
-- **`cookingMode` integers 2–14** (Roast, Bake, Broil, etc.) — ordered to match the Dome 2 UI but not yet confirmed by live capture
+- **`cookingMode` integers** — taken from [CLIronChef](https://github.com/sidkandan/CLIronChef); 1 (Air Fry) and 3 (Grill) are confirmed by live capture
 - **`cookingState` values 1, 2, 5, 6** — inferred from context; only 0 (paused), 3 (cooking), and 4 (done) are confirmed
 
 If you observe unexpected state labels, please [open an issue](https://github.com/skontzias1/typhur-dome-2-ha/issues) with the raw MQTT payload from the probe script.

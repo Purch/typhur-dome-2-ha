@@ -33,7 +33,7 @@ SENSOR_DESCRIPTIONS: tuple[TyphurSensorDescription, ...] = (
     TyphurSensorDescription(
         key="status",
         translation_key="status",
-        icon="mdi:air-fryer",
+        icon="mdi:toaster-oven",
     ),
     TyphurSensorDescription(
         key="cooking_mode",

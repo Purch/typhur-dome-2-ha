@@ -1,0 +1,106 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Yhdistä Typhur Dome 2",
+        "description": "Anna Typhur-tilisi tunnukset.",
+        "data": {
+          "email": "Sähköposti",
+          "password": "Salasana",
+          "region": "Alue",
+          "country": "Tilin maa"
+        },
+        "data_description": {
+          "region": "Euroopassa luoduille tileille **eu**, Yhdysvalloissa luoduille **us**.",
+          "country": "Oltava sama kuin Typhur-tilin maa, muuten laitteita ei löydy."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Kirjaudu Typhuriin uudelleen",
+        "description": "Typhur hylkäsi tilin {email} tallennetun salasanan.",
+        "data": {
+          "password": "Salasana"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Väärä sähköposti tai salasana.",
+      "cannot_connect": "Typhurin pilveen ei saatu yhteyttä.",
+      "no_devices": "Tililtä ei löytynyt Typhur-airfryeria. Tarkista tilin maa.",
+      "unknown": "Odottamaton virhe, katso Home Assistantin loki."
+    },
+    "abort": {
+      "already_configured": "Tämä Typhur-tili on jo lisätty.",
+      "reauth_successful": "Kirjautuminen onnistui."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "status": {
+        "name": "Tila",
+        "state": {
+          "offline": "Ei yhteyttä",
+          "standby": "Valmiustila",
+          "cooking": "Kypsentää",
+          "paused": "Tauolla",
+          "basket_open": "Kori auki",
+          "done": "Valmis",
+          "preheating": "Esilämmitys"
+        }
+      },
+      "cooking_mode": {
+        "name": "Ohjelma"
+      },
+      "cooking_state": {
+        "name": "Vaihe",
+        "state": {
+          "idle": "Lepotila",
+          "preheating": "Esilämmitys",
+          "preheat_ready": "Esilämmitetty",
+          "cooking": "Kypsentää",
+          "paused": "Tauolla",
+          "done": "Valmis",
+          "cooling": "Jäähtyy"
+        }
+      },
+      "top_temperature": {
+        "name": "Ylälämpötila"
+      },
+      "bottom_temperature": {
+        "name": "Alalämpötila"
+      },
+      "target_temperature": {
+        "name": "Tavoitelämpötila"
+      },
+      "remaining_time": {
+        "name": "Aikaa jäljellä"
+      },
+      "elapsed_time": {
+        "name": "Kulunut aika"
+      },
+      "total_cook_time": {
+        "name": "Kypsennysaika"
+      },
+      "preheat_remaining": {
+        "name": "Esilämmitystä jäljellä"
+      },
+      "cooking_stage": {
+        "name": "Ohjelman osa"
+      }
+    },
+    "binary_sensor": {
+      "cooking": {
+        "name": "Kypsennys"
+      },
+      "basket": {
+        "name": "Kori"
+      },
+      "error": {
+        "name": "Virhe"
+      },
+      "preheating": {
+        "name": "Esilämmitys"
+      }
+    }
+  }
+}

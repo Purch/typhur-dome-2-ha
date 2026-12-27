@@ -28,12 +28,11 @@ BINARY_SENSOR_DESCRIPTIONS: tuple[TyphurBinarySensorDescription, ...] = (
         key="cooking",
         translation_key="cooking",
         device_class=BinarySensorDeviceClass.RUNNING,
-        icon="mdi:air-fryer",
+        icon="mdi:toaster-oven",
     ),
     TyphurBinarySensorDescription(
         key="basket",
         translation_key="basket",
-        # True = basket is inserted (door closed analogue)
         device_class=BinarySensorDeviceClass.DOOR,
         icon="mdi:tray-arrow-down",
     ),

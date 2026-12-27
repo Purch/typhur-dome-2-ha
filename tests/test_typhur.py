@@ -434,6 +434,16 @@ async def test_silent_fryer_does_not_affect_the_other(hass, cloud):
     assert s("sensor.dome_status") == "done"
     cloud.raw.insert(1, dome)
 
+    c.data["333"].last_updated -= 61
+    second = cloud.raw.pop()
+    await c.async_refresh()  # now it omits the silent one
+    assert s("sensor.second_status") == "unavailable"
+    cloud.raw.append(second)
+    second["lastStatusCmd"]["cmdData"] = {**COOKING, "curRemainingTime": 40}
+    await c.async_refresh()
+    assert s("sensor.second_remaining_time") == "40"
+    c.data["333"].last_updated -= 61
+
     with patch.object(c._api, "async_get_devices", side_effect=TyphurApiError("x")):
         await c.async_refresh()
     assert (s("sensor.dome_status"), s("sensor.second_status")) == ("done", "unavailable")

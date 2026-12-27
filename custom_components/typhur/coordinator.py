@@ -295,10 +295,12 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             # else: MQTT has reported something newer than REST
             result[dev.device_id] = state
 
-        # A fryer that reports over MQTT exists even if the list omits it.
+        # Keep fryers the list omits, so that either source can restore them.
         for device_id, state in current.items():
-            if state not in silent or state.last_updated > started:
-                result.setdefault(device_id, state)
+            if device_id not in result:
+                if state in silent and state.last_updated <= started:
+                    state.reachable = False
+                result[device_id] = state
         return result
 
     # ── MQTT message handler ──────────────────────────────────────────────

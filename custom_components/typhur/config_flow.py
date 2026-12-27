@@ -10,6 +10,8 @@ import voluptuous as vol
 
 from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_EMAIL, CONF_PASSWORD
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.selector import (
     CountrySelector,
     TextSelector,
@@ -32,12 +34,15 @@ _LOGGER = logging.getLogger(__name__)
 PASSWORD_SELECTOR = TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD))
 
 
-async def _async_validate(data: Mapping[str, Any]) -> str | None:
+async def _async_validate(hass: HomeAssistant, data: Mapping[str, Any]) -> str | None:
     """Try the credentials; return an error key, or None when they work."""
     client = TyphurApiClient(
-        data[CONF_EMAIL], data[CONF_PASSWORD], data[CONF_REGION], data[CONF_COUNTRY]
+        async_get_clientsession(hass),
+        data[CONF_EMAIL],
+        data[CONF_PASSWORD],
+        data[CONF_REGION],
+        data[CONF_COUNTRY],
     )
-    await client.async_init()
     try:
         await client.async_login()
         return None if await client.async_get_devices() else "no_devices"
@@ -48,8 +53,6 @@ async def _async_validate(data: Mapping[str, Any]) -> str | None:
     except Exception:  # noqa: BLE001
         _LOGGER.exception("Unexpected error during Typhur setup")
         return "unknown"
-    finally:
-        await client.async_close()
 
 
 class TyphurConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -72,7 +75,7 @@ class TyphurConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             self._abort_if_unique_id_configured()
 
-            if error := await _async_validate(data):
+            if error := await _async_validate(self.hass, data):
                 errors["base"] = error
             else:
                 return self.async_create_entry(
@@ -119,7 +122,7 @@ class TyphurConfigFlow(ConfigFlow, domain=DOMAIN):
                 **entry.data,
                 **user_input,
             }
-            if error := await _async_validate(data):
+            if error := await _async_validate(self.hass, data):
                 errors["base"] = error
             else:
                 return self.async_update_reload_and_abort(entry, data=data)
@@ -128,5 +131,30 @@ class TyphurConfigFlow(ConfigFlow, domain=DOMAIN):
             step_id="reauth_confirm",
             data_schema=vol.Schema({vol.Required(CONF_PASSWORD): PASSWORD_SELECTOR}),
             description_placeholders={"email": entry.data[CONF_EMAIL]},
+            errors=errors,
+        )
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Correct the account country, without which no devices are found."""
+        errors: dict[str, str] = {}
+        entry = self._get_reconfigure_entry()
+
+        if user_input is not None:
+            data = {**entry.data, **user_input}
+            if error := await _async_validate(self.hass, data):
+                errors["base"] = error
+            else:
+                return self.async_update_reload_and_abort(entry, data=data)
+
+        country = (user_input or entry.data).get(
+            CONF_COUNTRY, DEFAULT_COUNTRY_BY_REGION[entry.data[CONF_REGION]]
+        )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_COUNTRY, default=country): CountrySelector()}
+            ),
             errors=errors,
         )

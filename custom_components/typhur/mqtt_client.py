@@ -83,11 +83,12 @@ class TyphurMqttClient:
             self._client.on_connect = None
             self._client.on_disconnect = None
             self._client.on_message = None
-            self._client.loop_stop()
+            # Disconnect first: paho's thread must still run to send it.
             try:
                 self._client.disconnect()
             except Exception:  # noqa: BLE001
                 pass
+            self._client.loop_stop()
             self._client = None
         if self._tmpdir:
             self._tmpdir.cleanup()
@@ -160,7 +161,7 @@ class TyphurMqttClient:
 
     def _on_connect_v2(self, client, userdata, connect_flags, reason_code, properties):
         if reason_code.is_failure:
-            _LOGGER.warning("Typhur MQTT connect failed: %s", reason_code)
+            _LOGGER.debug("Typhur MQTT connect failed: %s", reason_code)
             return
         self._handle_connected(client)
 
@@ -171,7 +172,7 @@ class TyphurMqttClient:
 
     def _on_connect_v1(self, client, userdata, flags, rc):
         if rc != 0:
-            _LOGGER.warning("Typhur MQTT connect failed rc=%s", rc)
+            _LOGGER.debug("Typhur MQTT connect failed rc=%s", rc)
             return
         self._handle_connected(client)
 
@@ -210,7 +211,7 @@ class TyphurMqttClient:
         if not was_connected:
             _LOGGER.debug("Typhur MQTT still disconnected: %s", reason)
             return
-        _LOGGER.warning("Typhur MQTT disconnected: %s", reason)
+        _LOGGER.info("Typhur MQTT disconnected: %s", reason)
         if self._on_disconnected:
             self._dispatch(self._on_disconnected)
 

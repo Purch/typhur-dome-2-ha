@@ -10,7 +10,7 @@ from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import MqttCredentials, TyphurApiClient, TyphurAuthError, TyphurApiError, TyphurDevice
@@ -35,10 +35,27 @@ class TyphurDeviceState:
         self.device = device
         self.raw: dict[str, Any] = device.last_state.copy()
         self.last_updated: float = time.monotonic()
+        # False when the fryer is silent and REST could not fill in either.
+        self.reachable = True
 
     def update(self, cmd_data: dict[str, Any]) -> None:
         self.raw = cmd_data
         self.last_updated = time.monotonic()
+        self.reachable = True
+
+    def update_from_rest(self, cmd_data: dict[str, Any]) -> None:
+        """Apply the cloud's last known state, which may itself be old."""
+        if self.is_actively_cooking and cmd_data == self.raw:
+            # Counters move during a cook, so this is a snapshot, not news.
+            if self.is_stale():
+                self.reachable = False
+            return
+        self.update(cmd_data)
+
+    def is_stale(self) -> bool:
+        """Return True if nothing new has been heard for too long."""
+        limit = STALE_COOKING_SECONDS if self.is_in_cook_session else STALE_IDLE_SECONDS
+        return time.monotonic() - self.last_updated > limit
 
     # ── Convenience accessors ─────────────────────────────────────────────
 
@@ -190,14 +207,20 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         # The single recovery task; it owns the back-off (5s → … → 300s).
         self._reconnect_task: asyncio.Task[None] | None = None
         self._closing = False
+        # Set when the password is rejected; reauth reloads the entry.
+        self._auth_failed = False
+        self._outage_logged = False
 
     # ── Setup / teardown ──────────────────────────────────────────────────
 
     async def async_setup(self) -> None:
         """Authenticate, discover devices, and start the MQTT listener."""
-        await self._api.async_init()
         await self._refresh_token()
         await self._discover_devices()
+        if not self._devices:
+            raise ConfigEntryNotReady(
+                "No air fryer found on the account; check the account country"
+            )
         await self._start_mqtt()
         # Also covers a first connection that never succeeds: paho reports no
         # disconnect for it. The task ends as soon as MQTT is up.
@@ -215,7 +238,6 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             # stop() joins paho's thread, so keep it off the event loop.
             await self.hass.async_add_executor_job(self._mqtt.stop)
             self._mqtt = None
-        await self._api.async_close()
 
     # ── DataUpdateCoordinator hook (REST fallback) ────────────────────────
 
@@ -226,40 +248,46 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         When MQTT is healthy this is effectively a no-op (data comes via push);
         when MQTT is down it becomes the primary data source.
         """
-        if self._mqtt_connected and self.data and not self._is_stale():
-            # MQTT is live — just return current data without an extra API call
-            return self.data
+        current = self.data or {}
+        # With MQTT up, only silent fryers need REST; its answer may be older
+        # than what the others have already reported.
+        silent = [s for s in current.values() if not self._mqtt_connected or s.is_stale()]
+        if current and not silent:
+            return current
 
         _LOGGER.debug("Typhur: MQTT down or silent, polling REST")
         started = time.monotonic()
         try:
+            if self._auth_failed:
+                raise TyphurApiError("Waiting for a new password")
             await self._maybe_refresh_token()
             devices = await self._api.async_get_devices()
-        except TyphurAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
-        except TyphurApiError as err:
+        except (TyphurAuthError, TyphurApiError) as err:
+            for state in silent:
+                if state.last_updated <= started:
+                    state.reachable = False
+            others_ok = any(s.reachable for s in current.values())
+            if isinstance(err, TyphurAuthError):
+                if not others_ok:
+                    self._auth_failed = True
+                    raise ConfigEntryAuthFailed(str(err)) from err
+                self._handle_auth_failure()
+            if others_ok:
+                _LOGGER.debug("Typhur: REST polling failed: %s", err)
+                return current
             raise UpdateFailed(str(err)) from err
 
         result: dict[str, TyphurDeviceState] = {}
         for dev in devices:
-            state = (self.data or {}).get(dev.device_id)
+            state = current.get(dev.device_id)
             if state is None:
                 state = TyphurDeviceState(dev)
-            elif state.last_updated <= started:
-                state.update(dev.last_state)
-            # else: MQTT reported during the request and is newer than REST
+            elif state in silent and state.last_updated <= started:
+                state.update_from_rest(dev.last_state)
+            # else: MQTT has reported something newer than REST
             result[dev.device_id] = state
 
         return result
-
-    def _is_stale(self) -> bool:
-        """Return True if some device has not reported for too long."""
-        now = time.monotonic()
-        return any(
-            now - state.last_updated
-            > (STALE_COOKING_SECONDS if state.is_in_cook_session else STALE_IDLE_SECONDS)
-            for state in (self.data or {}).values()
-        )
 
     # ── MQTT message handler ──────────────────────────────────────────────
 
@@ -271,11 +299,15 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         messages) carry device state.  Other message types (version reports,
         bind confirmations, cmd receipts) are logged and ignored for now.
         """
-        cmd_type: str = payload.get("cmdType", "")
-        cmd_data: dict[str, Any] = payload.get("cmdData", {})
-        device_id: str = str(payload.get("deviceId", ""))
+        if not isinstance(payload, dict):
+            return
+        cmd_type = str(payload.get("cmdType", ""))
+        cmd_data = payload.get("cmdData")
+        device_id = str(payload.get("deviceId") or "")
 
-        if not cmd_type.endswith(":status:report"):
+        if not cmd_type.endswith(":status:report") or not (
+            cmd_data and isinstance(cmd_data, dict)
+        ):
             _LOGGER.debug("Typhur MQTT: ignoring cmdType=%s", cmd_type)
             return
 
@@ -291,19 +323,19 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             return
 
         current.update(cmd_data)
-        # Not async_set_updated_data(): it restarts the poll timer, so a busy
-        # fryer would keep postponing the stale check of a silent one.
-        self.last_update_success = True
-        self.async_update_listeners()
+        if self.last_update_success:
+            # Not async_set_updated_data(): it restarts the poll timer, so a
+            # busy fryer would keep postponing the stale check of a silent one.
+            self.async_update_listeners()
+        else:
+            # Polling may have stopped altogether after a rejected login.
+            self.async_set_updated_data(self.data)
 
     # ── Internal helpers ──────────────────────────────────────────────────
 
     async def _refresh_token(self) -> None:
-        try:
-            await self._api.async_login()
-            self._token_refreshed_at = time.monotonic()
-        except TyphurAuthError as err:
-            raise ConfigEntryAuthFailed(str(err)) from err
+        await self._api.async_login()
+        self._token_refreshed_at = time.monotonic()
 
     async def _maybe_refresh_token(self) -> None:
         if time.monotonic() - self._token_refreshed_at > TOKEN_REFRESH_INTERVAL:
@@ -331,7 +363,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         """Fetch fresh credentials and (re)start MQTT; REST polling covers failures."""
         topics = [t for dev in self._devices for t in dev.sub_topics]
         if not topics:
-            _LOGGER.warning("Typhur: no MQTT topics found, relying on REST polling")
+            _LOGGER.debug("Typhur: no MQTT topics found, relying on REST polling")
             return
 
         try:
@@ -351,11 +383,32 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
             )
             # Writing cert files and tls_set() block; keep them off the loop.
             await self.hass.async_add_executor_job(self._mqtt.start)
+        except TyphurAuthError:
+            self._handle_auth_failure()
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Typhur: could not start MQTT, using REST polling: %s", err)
+            self._log_outage(err)
+
+    def _handle_auth_failure(self) -> None:
+        """Ask for the new password and stop trying the rejected one."""
+        self._auth_failed = True
+        self.config_entry.async_start_reauth(self.hass)
+
+    def _log_outage(self, reason: Exception | str) -> None:
+        """Warn once per outage; details of later retries go to debug."""
+        _LOGGER.log(
+            logging.DEBUG if self._outage_logged else logging.WARNING,
+            "Typhur: no MQTT connection, using REST polling: %s",
+            reason,
+            exc_info=isinstance(reason, Exception)
+            and not isinstance(reason, TyphurApiError),
+        )
+        self._outage_logged = True
 
     def _handle_mqtt_connected(self) -> None:
         self._mqtt_connected = True
+        if self._outage_logged:
+            self._outage_logged = False
+            _LOGGER.info("Typhur: MQTT connection restored")
         _LOGGER.debug("Typhur: MQTT connection established")
 
     def _handle_mqtt_disconnected(self) -> None:
@@ -364,9 +417,12 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         self._schedule_reconnect()
 
     def _schedule_reconnect(self) -> None:
-        """Start the recovery task unless one is already running."""
-        if self._closing or (
-            self._reconnect_task and not self._reconnect_task.done()
+        """Start the recovery task unless it is running or has nothing to do."""
+        if (
+            self._closing
+            or self._auth_failed
+            or not any(dev.sub_topics for dev in self._devices)
+            or (self._reconnect_task and not self._reconnect_task.done())
         ):
             return
         self._reconnect_task = self.hass.async_create_background_task(
@@ -379,7 +435,8 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         while True:
             # paho reconnects by itself too; give it (and a new client) time.
             await asyncio.sleep(delay)
-            if self._mqtt_connected:
+            if self._mqtt_connected or self._auth_failed:
                 return
+            self._log_outage("still disconnected")
             await self._start_mqtt()
             delay = min(delay * 2, MQTT_MAX_RECONNECT_DELAY)

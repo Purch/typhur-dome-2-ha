@@ -180,14 +180,6 @@ async def test_first_connection_failure_gets_new_certificates(hass, cloud):
     assert await hass.config_entries.async_unload(entry.entry_id)
 
 
-async def test_unload_cancels_reconnect(hass, cloud):
-    entry = await setup(hass)
-    entry.runtime_data._handle_mqtt_disconnected()
-    task = entry.runtime_data._reconnect_task
-    assert await hass.config_entries.async_unload(entry.entry_id)
-    assert task.cancelled()
-
-
 async def test_bad_password_starts_reauth(hass, cloud):
     cloud.login_error = TyphurAuthError("no")
     entry = await setup(hass)
@@ -269,7 +261,7 @@ async def test_reports_do_not_postpone_the_poll_timer(hass, cloud):
 
 
 async def test_simultaneous_expiry_logs_in_once():
-    client = TyphurApiClient("a", "b", "eu", "FI")
+    client = TyphurApiClient(None, "a", "b", "eu", "FI")
     client._token = "old"
     logins = 0
 
@@ -347,9 +339,107 @@ async def test_stopped_client_drops_callbacks_and_cannot_start():
     build.assert_not_called()
 
 
-async def test_entry_from_first_version_still_loads(hass, cloud):
-    old = {k: v for k, v in DATA.items() if k != "country"}
-    with patch.object(coord_mod.TyphurCoordinator, "async_config_entry_first_refresh"):
-        entry = await setup(hass, old)
+async def test_wrong_country_can_be_corrected(hass, cloud):
+    """An entry from the first version has no country and falls back to NO."""
+    entry = await setup(hass, {k: v for k, v in DATA.items() if k != "country"})
+    assert entry.state is ConfigEntryState.SETUP_RETRY
+    res = await entry.start_reconfigure_flow(hass)
+    res = await hass.config_entries.flow.async_configure(res["flow_id"], {"country": "SE"})
+    assert res["errors"] == {"base": "no_devices"}
+    res = await hass.config_entries.flow.async_configure(res["flow_id"], {"country": "FI"})
+    await hass.async_block_till_done()
+    assert res["reason"] == "reconfigure_successful"
     assert entry.state is ConfigEntryState.LOADED
-    assert entry.runtime_data._api._x_region == "NO"
+
+
+async def test_password_change_while_running(hass, cloud, caplog):
+    entry = await setup(hass)
+    c = entry.runtime_data
+    cloud.login_error = TyphurAuthError("no")
+    cloud.expired = 1
+    await c.async_refresh()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.dome_status").state == "unavailable"
+    logins = cloud.calls.count("/app/account/login")
+
+    # Push still works, polling resumes, but the bad password is not retried.
+    c._handle_mqtt_connected()
+    report(entry)
+    assert hass.states.get("sensor.dome_status").state == "cooking"
+    assert c._unsub_refresh is not None
+    c.data["222"].last_updated -= 61
+    await c.async_refresh()
+    assert hass.states.get("sensor.dome_status").state == "unavailable"
+    assert cloud.calls.count("/app/account/login") == logins
+
+    cloud.login_error = None
+    flow = hass.config_entries.flow.async_progress()[0]
+    created = cloud.mqtt.call_count
+    await hass.config_entries.flow.async_configure(flow["flow_id"], {"password": "new"})
+    await hass.async_block_till_done()
+    assert cloud.mqtt.call_count == created + 1  # reloaded once
+    assert "update listener" not in caplog.text
+
+
+async def test_rejected_password_ends_mqtt_recovery(hass, cloud):
+    entry = await setup(hass)
+    c = entry.runtime_data
+    c._reconnect_task.cancel()
+    await asyncio.sleep(0)
+    cloud.cert_error = TyphurAuthError("no")
+    with patch.object(coord_mod, "MQTT_INITIAL_RECONNECT_DELAY", 0):
+        c._handle_mqtt_disconnected()
+        await asyncio.sleep(0.05)
+    assert c._reconnect_task.done()
+    assert hass.config_entries.flow.async_progress()[0]["step_id"] == "reauth_confirm"
+
+
+async def test_silent_fryer_does_not_affect_the_other(hass, cloud):
+    other = deepcopy(cloud.raw[1])
+    other.update(deviceId=333, deviceName="Second", subTopics=["device/AF04/333/pub"])
+    cloud.raw.append(other)
+    entry = await setup(hass)
+    c = entry.runtime_data
+    c._handle_mqtt_connected()
+    s = lambda e: hass.states.get(e).state
+    report(entry, cookingState=4)  # REST still says "cooking"
+    c.data["333"].last_updated -= 61
+    cloud.raw[2]["lastStatusCmd"]["cmdData"] = {**COOKING, "curRemainingTime": 50}
+    await c.async_refresh()
+    assert s("sensor.dome_status") == "done"
+    assert s("sensor.second_remaining_time") == "50"
+
+    c.data["333"].last_updated -= 61
+    with patch.object(c._api, "async_get_devices", side_effect=TyphurApiError("x")):
+        await c.async_refresh()
+    assert (s("sensor.dome_status"), s("sensor.second_status")) == ("done", "unavailable")
+    report(entry, cookingState=4)
+    assert (s("sensor.dome_status"), s("sensor.second_status")) == ("done", "unavailable")
+
+
+async def test_unplugged_fryer_does_not_cook_forever(hass, cloud):
+    entry = await setup(hass)
+    c = entry.runtime_data
+    c._handle_mqtt_connected()
+    c.data["222"].last_updated -= 61
+    await c.async_refresh()  # REST repeats the last report of the cook
+    assert hass.states.get("sensor.dome_status").state == "unavailable"
+    report(entry, curRemainingTime=90)
+    assert hass.states.get("sensor.dome_status").state == "cooking"
+
+
+async def test_empty_report_is_ignored(hass, cloud):
+    entry = await setup(hass)
+    entry.runtime_data.handle_mqtt_message(
+        "device/AF04/222/pub",
+        {"cmdType": "AF04:status:report", "deviceId": None, "cmdData": None},
+    )
+    assert hass.states.get("sensor.dome_status").state == "cooking"
+
+
+async def test_home_assistant_stop_disconnects(hass, cloud):
+    entry = await setup(hass)
+    hass.bus.async_fire("homeassistant_stop")
+    await hass.async_block_till_done()
+    cloud.mqtt.return_value.stop.assert_called_once()
+    assert entry.runtime_data._reconnect_task is None

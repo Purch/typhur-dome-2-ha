@@ -83,7 +83,15 @@ def _p12_to_pem(p12_bytes: bytes, password: bytes) -> tuple[str, str, str]:
 class TyphurApiClient:
     """Async REST client for the Typhur cloud API."""
 
-    def __init__(self, email: str, password: str, region: str, country: str) -> None:
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        email: str,
+        password: str,
+        region: str,
+        country: str,
+    ) -> None:
+        self._session = session
         self._email = email
         self._password = password
         self._region = region
@@ -91,17 +99,6 @@ class TyphurApiClient:
         self._x_region = country.upper()
         self._token: str | None = None
         self._login_lock = asyncio.Lock()
-        self._session: aiohttp.ClientSession | None = None
-
-    # ── Session management ────────────────────────────────────────────────
-
-    async def async_init(self) -> None:
-        self._session = aiohttp.ClientSession()
-
-    async def async_close(self) -> None:
-        if self._session:
-            await self._session.close()
-            self._session = None
 
     # ── Request signing ───────────────────────────────────────────────────
 
@@ -166,8 +163,11 @@ class TyphurApiClient:
         data = await self._authed_request("/app/device/bind/list")
 
         devices: list[TyphurDevice] = []
-        for raw in data if isinstance(data, list) else []:
+        if not isinstance(data, list):
+            raise TyphurApiError("Unexpected device list response")
+        for raw in data:
             if raw.get("deviceType") != SUPPORTED_DEVICE_TYPE:
+                _LOGGER.debug("Typhur: skipping device type %s", raw.get("deviceType"))
                 continue
             last_cmd = raw.get("lastStatusCmd") or {}
             devices.append(
@@ -229,7 +229,6 @@ class TyphurApiClient:
         self, url: str, password: bytes
     ) -> tuple[str, str, str]:
         """Download a PKCS#12 bundle and extract (cert_pem, key_pem, ca_pem)."""
-        assert self._session is not None
         try:
             async with self._session.get(
                 url, timeout=aiohttp.ClientTimeout(total=15)
@@ -258,7 +257,11 @@ class TyphurApiClient:
         except TyphurAuthError:
             _LOGGER.debug("Typhur token rejected, logging in again")
             token = await self._renew_token(token)
+        try:
             return await self._request("POST", path, token=token)
+        except TyphurAuthError as err:
+            # The login itself worked, so the password is not the problem.
+            raise TyphurApiError(f"{path} rejected a new token") from err
 
     async def _request(
         self,
@@ -280,7 +283,6 @@ class TyphurApiClient:
         headers = self._sign_headers(token, body)
         url = f"{self._api_base}{path}"
 
-        assert self._session is not None
         try:
             async with self._session.request(
                 method,

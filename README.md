@@ -57,6 +57,7 @@ Other Typhur devices (Sync thermometers, etc.) use the same cloud stack but are 
    - **Password** — your Typhur account password
    - **Region** — `us` for accounts created at typhur.com · `eu` for typhur.de
    - **Account country** — must match the country of your Typhur account, otherwise no devices are found
+     (can be corrected later with **Reconfigure** in the integration menu)
 4. Click **Submit**
 
 HA will log in, discover your devices, and start listening for updates. All entities appear under **Settings → Devices & Services → Typhur Dome 2**.
@@ -136,7 +137,7 @@ HA startup
   ├─ get_mqtt_certs() ─────────────── P12 cert (23hr TTL)
   └─ MQTT connect → subscribe
         │
-        ├─ on_message → async_set_updated_data()   ← primary path
+        ├─ on_message → async_update_listeners()    ← primary path
         │
         └─ on_disconnect
               │

@@ -21,6 +21,13 @@
         "data": {
           "password": "Password"
         }
+      },
+      "reconfigure": {
+        "title": "Correct the account country",
+        "description": "Choose the country of your Typhur account. With the wrong country, no devices are found.",
+        "data": {
+          "country": "Account country"
+        }
       }
     },
     "error": {
@@ -31,7 +38,8 @@
     },
     "abort": {
       "already_configured": "This Typhur account is already configured.",
-      "reauth_successful": "Signed in again."
+      "reauth_successful": "Signed in again.",
+      "reconfigure_successful": "Settings updated."
     }
   },
   "entity": {

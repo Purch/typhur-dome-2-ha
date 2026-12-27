@@ -33,7 +33,7 @@ class TyphurEntity(CoordinatorEntity[TyphurCoordinator]):
         state = self._state
         if not super().available or state is None:
             return False
-        return state.global_status != "offline"
+        return state.reachable and state.global_status != "offline"
 
     @property
     def device_info(self) -> DeviceInfo:

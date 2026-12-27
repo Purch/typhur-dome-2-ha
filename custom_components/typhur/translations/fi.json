@@ -21,6 +21,13 @@
         "data": {
           "password": "Salasana"
         }
+      },
+      "reconfigure": {
+        "title": "Korjaa tilin maa",
+        "description": "Valitse Typhur-tilisi maa. Väärällä maalla laitteita ei löydy.",
+        "data": {
+          "country": "Tilin maa"
+        }
       }
     },
     "error": {
@@ -31,7 +38,8 @@
     },
     "abort": {
       "already_configured": "Tämä Typhur-tili on jo lisätty.",
-      "reauth_successful": "Kirjautuminen onnistui."
+      "reauth_successful": "Kirjautuminen onnistui.",
+      "reconfigure_successful": "Asetukset päivitetty."
     }
   },
   "entity": {

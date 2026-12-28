@@ -53,8 +53,6 @@ The original Dome has not been tested and its cloud code is not confirmed. Any m
 
 The Sync One Pro is WT13. Only WT03 has been checked on a real device (label and cloud agree); the other codes come from public projects.
 
-If your device has another code, please open an issue with the code on its label and the model ID shown in Home Assistant.
-
 ---
 
 ## Installation

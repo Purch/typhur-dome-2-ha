@@ -113,7 +113,12 @@
         "state": {
           "charging": "Charging",
           "charged": "Charged",
-          "standby": "Standby"
+          "standby": "Standby",
+          "idle": "Idle",
+          "cooking": "Cooking",
+          "remove_from_heat": "Remove from heat",
+          "resting": "Resting",
+          "ready": "Ready"
         }
       },
       "probe_cooking_mode": {

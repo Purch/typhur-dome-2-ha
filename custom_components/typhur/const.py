@@ -22,7 +22,28 @@ DEFAULT_COUNTRY_BY_REGION: dict[str, str] = {
 # deviceType values in the cloud's device list
 DEVICE_TYPE_AIR_FRYER = "airfryer"
 DEVICE_TYPE_THERMOMETER = "thermometer"
-SUPPORTED_DEVICE_TYPES = (DEVICE_TYPE_AIR_FRYER, DEVICE_TYPE_THERMOMETER)
+
+# Model codes start with the kind of the device. Ovens (CV), coffee machines
+# (CM) and sous vide cookers (SV) exist too, but their reports are unknown.
+DEVICE_TYPE_BY_MODEL_PREFIX: dict[str, str] = {
+    "AF": DEVICE_TYPE_AIR_FRYER,
+    "WT": DEVICE_TYPE_THERMOMETER,
+}
+
+# The cloud calls both AF03 and AF04 units of the Dome 2 AF04.
+MODEL_NAMES: dict[str, str] = {
+    "AF04": "Dome 2",
+    "AF13": "Sync Air Fryer",
+    "WT01": "Sync One",
+    "WT03": "Sync Dual",
+    "WT04": "Sync Gold Quad",
+    "WT05": "Sync Gold Dual",
+    "WT08": "Sync Quad",
+    "WT13": "Sync One Pro",
+}
+
+# The Sync Air Fryers number their programs differently from the Dome models.
+MODELS_WITH_OTHER_COOKING_MODES = ("AF13", "AF14")
 
 # cookingState of a probe that is in the base. All other values, "standby"
 # included, mean that it is out and measuring.

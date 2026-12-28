@@ -1,6 +1,6 @@
 {
   "domain": "typhur",
-  "name": "Typhur Dome 2",
+  "name": "Typhur Cloud",
   "codeowners": [],
   "config_flow": true,
   "documentation": "https://github.com/Purch/typhur-dome-2-ha",
@@ -11,5 +11,5 @@
     "paho-mqtt>=1.6.1",
     "cryptography>=38.0.0"
   ],
-  "version": "0.3.0"
+  "version": "0.4.0"
 }

@@ -19,7 +19,11 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TyphurConfigEntry
-from .const import COOKING_MODE_MAP, COOKING_STATE_MAP
+from .const import (
+    COOKING_MODE_MAP,
+    COOKING_STATE_MAP,
+    MODELS_WITH_OTHER_COOKING_MODES,
+)
 from .coordinator import TyphurCoordinator, TyphurThermometerState
 from .entity import TyphurEntity
 from .thermometer import BASE_SENSORS, PROBE_SENSORS, ThermometerSensor
@@ -181,7 +185,11 @@ class TyphurSensorEntity(TyphurEntity, SensorEntity):
                 return state.derived_status
             case "cooking_mode":
                 mode = state.cooking_mode
-                return COOKING_MODE_MAP.get(mode, f"mode_{mode}") if mode is not None else None
+                if mode is None:
+                    return None
+                if state.device.device_model in MODELS_WITH_OTHER_COOKING_MODES:
+                    return f"mode_{mode}"
+                return COOKING_MODE_MAP.get(mode, f"mode_{mode}")
             case "cooking_state":
                 cs = state.cooking_state
                 return COOKING_STATE_MAP.get(cs, f"state_{cs}") if cs is not None else None

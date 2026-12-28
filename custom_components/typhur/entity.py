@@ -5,7 +5,7 @@ from __future__ import annotations
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, MODEL_NAMES
 from .coordinator import TyphurCoordinator, TyphurDeviceState
 
 
@@ -43,6 +43,9 @@ class TyphurEntity(CoordinatorEntity[TyphurCoordinator]):
             identifiers={(DOMAIN, self._device_id)},
             name=device.device_name if device else "Typhur",
             manufacturer="Typhur",
-            model=device.device_model if device else None,
+            model=MODEL_NAMES.get(device.device_model, device.device_model)
+            if device
+            else None,
+            model_id=device.device_model if device else None,
             serial_number=device.device_sn if device else None,
         )

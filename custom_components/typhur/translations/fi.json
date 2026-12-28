@@ -113,7 +113,12 @@
         "state": {
           "charging": "Latautuu",
           "charged": "Ladattu",
-          "standby": "Valmiustila"
+          "standby": "Valmiustila",
+          "idle": "Odottaa",
+          "cooking": "Kypsentää",
+          "remove_from_heat": "Ota pois lämmöltä",
+          "resting": "Vetäytyy",
+          "ready": "Valmis"
         }
       },
       "probe_cooking_mode": {

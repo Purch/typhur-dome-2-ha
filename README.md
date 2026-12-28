@@ -1,4 +1,4 @@
-# Typhur Dome 2 — Home Assistant Integration
+# Typhur Cloud — Home Assistant Integration
 
 [![hacs_badge](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://github.com/hacs/integration)
 [![GitHub Release](https://img.shields.io/github/release/Purch/typhur-dome-2-ha.svg)](https://github.com/Purch/typhur-dome-2-ha/releases)
@@ -9,22 +9,23 @@
 > It may break if Typhur changes their backend without notice.
 
 > **Fork** of [skontzias1/typhur-dome-2-ha](https://github.com/skontzias1/typhur-dome-2-ha) with working EU accounts.
-> 0.3.0 adds Sync thermometers. Changes in 0.2.0: account country setting, corrected cooking modes,
+> 0.4.0 renames the integration to Typhur Cloud and recognises related models. 0.3.0 adds Sync thermometers. Changes in 0.2.0: account country setting, corrected cooking modes,
 > verified TLS to the MQTT broker, re-login and password renewal, reconnects that keep retrying,
 > REST check when the fryer goes silent, Finnish translation and tests.
 
-Connects the **Typhur Dome 2** air fryer to Home Assistant via cloud MQTT (AWS IoT), exposing real-time cooking state as sensor and binary sensor entities.
+Connects **Typhur** air fryers and Sync thermometers to Home Assistant via cloud MQTT (AWS IoT), exposing real-time cooking state as sensor and binary sensor entities.
 
 ---
 
 ## Supported devices
 
-| Device | Model code | Status |
-|--------|-----------|--------|
-| Typhur Dome 2 (sold as AF03 or AF04) | AF04 in the cloud | ✅ Confirmed working (US, EU) |
-| Typhur Dome (original) | TBD | Likely compatible — untested |
-| Typhur Sync Dual thermometer | WT03 | ✅ Temperatures confirmed (EU); target and cook times not yet seen from the cloud |
-| Other Typhur Sync thermometers | — | Should work if they use the same report — untested |
+| Device | Model code in the cloud | Status |
+|--------|-------------------------|--------|
+| Dome 2 air fryer (sold as AF03 or AF04) | AF04 | ✅ Confirmed (US, EU) |
+| Sync Dual thermometer | WT03 | ✅ Temperatures confirmed (EU); target and cook times not yet seen from the cloud |
+| Sync One, One Pro, Quad, Gold Dual, Gold Quad thermometers | WT01, WT13, WT08, WT05, WT04 | Should work, same report — untested |
+| Sync Air Fryer | AF13 | Should work for basic values — untested; programs are shown as numbers (`mode_5`) and the built-in probe is not read |
+| Sync Oven, coffee machine, sous vide | CV, CM, SV | ❌ Skipped: their reports are unknown |
 
 A thermometer needs its base station on Wi-Fi. Away from Wi-Fi, use a Bluetooth integration instead.
 
@@ -37,7 +38,7 @@ A thermometer needs its base station on Wi-Fi. Away from Wi-Fi, use a Bluetooth 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=Purch&repository=typhur-dome-2-ha&category=integration)
 
 1. Click the button above, or open HACS → **Integrations** → ⋮ → **Custom repositories** and add `https://github.com/Purch/typhur-dome-2-ha` with category **Integration**
-2. Search for **Typhur Dome 2** and install
+2. Search for **Typhur Cloud** and install
 3. Restart Home Assistant
 
 ### Manual
@@ -53,7 +54,7 @@ A thermometer needs its base station on Wi-Fi. Away from Wi-Fi, use a Bluetooth 
 [![Open your Home Assistant instance and start setting up a new integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=typhur)
 
 1. Click the button above, or go to **Settings → Devices & Services → Add integration**
-2. Search for **Typhur Dome 2**
+2. Search for **Typhur Cloud**
 3. Enter your Typhur account credentials:
    - **Email** — the email address you registered with in the Typhur app
    - **Password** — your Typhur account password
@@ -62,7 +63,7 @@ A thermometer needs its base station on Wi-Fi. Away from Wi-Fi, use a Bluetooth 
      (can be corrected later with **Reconfigure** in the integration menu)
 4. Click **Submit**
 
-HA will log in, discover your devices, and start listening for updates. All entities appear under **Settings → Devices & Services → Typhur Dome 2**.
+HA will log in, discover your devices, and start listening for updates. All entities appear under **Settings → Devices & Services → Typhur Cloud**.
 
 ---
 
@@ -110,7 +111,7 @@ A thermometer reports about every 20 seconds. `N` is the number of the probe. Pr
 | `sensor.*_probe_N_core_temperature` | Temperature of the food | °F / °C |
 | `sensor.*_probe_N_ambient_temperature` | Temperature around the probe | °F / °C |
 | `sensor.*_probe_N_target_temperature` | Set target temperature | °F / °C |
-| `sensor.*_probe_N_state` | `charging` / `charged` in the base, `standby` when taken out; cooking states are passed on as reported | — |
+| `sensor.*_probe_N_state` | `charging` / `charged` in the base, `standby` when taken out; then `cooking`, `remove_from_heat`, `resting` and `ready` according to CLIronChef | — |
 | `sensor.*_probe_N_cooking_mode` | Cooking mode as reported | — |
 | `sensor.*_probe_N_elapsed_time`, `*_remaining_time` | Cook times | s |
 | `sensor.*_probe_N_battery`, `sensor.*_battery` | Battery of the probe and of the base station | % |
@@ -122,7 +123,7 @@ If a probe is out of the base and no report arrives for a minute, its sensors be
 
 ## Requirements
 
-- **Typhur account** with the Dome 2 paired in the Typhur mobile app
+- **Typhur account** with the device paired in the Typhur mobile app
 - **Internet connectivity** from your Home Assistant host — cloud access is mandatory; there is no local mode
 - Python packages `paho-mqtt>=1.6.1` and `cryptography>=38.0.0` (installed automatically by HA)
 

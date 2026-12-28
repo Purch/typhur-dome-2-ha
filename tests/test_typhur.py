@@ -9,6 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 import pytest
 
@@ -571,3 +572,27 @@ async def test_account_with_only_a_thermometer(hass, cloud):
     del cloud.raw[1]
     entry = await setup(hass)
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_other_models(hass, cloud):
+    """Related models are recognised by their code; others are skipped."""
+    status = lambda data: {"cmdData": data}
+    cloud.raw += [
+        {"deviceId": 333, "deviceType": "WT08", "deviceModel": "WT08", "deviceName": "Quad",
+         "subTopics": ["device/WT08/333/pub"],
+         "lastStatusCmd": status({**AWAKE, "probes": [IN_BASE] * 4})},
+        {"deviceId": 444, "deviceType": "airfryer", "deviceModel": "AF13", "deviceName": "Basket",
+         "lastStatusCmd": status(COOKING)},
+        {"deviceId": 555, "deviceType": "oven", "deviceModel": "CV03", "deviceName": "Oven",
+         "lastStatusCmd": status(COOKING)},
+    ]
+    entry = await setup(hass)
+    assert set(entry.runtime_data.data) == {"111", "222", "333", "444"}
+    assert hass.states.get("sensor.quad_probe_4_state").state == "charging"
+    assert hass.states.get("sensor.basket_cooking_mode").state == "mode_3"
+    assert hass.states.get("sensor.dome_cooking_mode").state == "Grill"
+    models = {
+        (d.model, d.model_id)
+        for d in dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    }
+    assert {("Dome 2", "AF04"), ("Sync Quad", "WT08"), ("Sync Air Fryer", "AF13")} <= models

@@ -18,8 +18,10 @@ from .const import (
     API_CODE_TOKEN_EXPIRED,
     APP_ID,
     APP_VERSION,
+    DEVICE_TYPE_AIR_FRYER,
+    DEVICE_TYPE_BY_MODEL_PREFIX,
+    DEVICE_TYPE_THERMOMETER,
     SIGN_CONSTANT,
-    SUPPORTED_DEVICE_TYPES,
     TYPHUR_API_BY_REGION,
 )
 
@@ -58,6 +60,14 @@ class TyphurAuthError(Exception):
 
 class TyphurApiError(Exception):
     """Raised for non-auth API errors."""
+
+
+def _device_type(raw: dict[str, Any]) -> str | None:
+    """Return the supported type of a listed device, or None."""
+    device_type = raw.get("deviceType")
+    if device_type in (DEVICE_TYPE_AIR_FRYER, DEVICE_TYPE_THERMOMETER):
+        return device_type
+    return DEVICE_TYPE_BY_MODEL_PREFIX.get(str(raw.get("deviceModel") or "")[:2])
 
 
 def _p12_to_pem(p12_bytes: bytes, password: bytes) -> tuple[str, str, str]:
@@ -168,8 +178,13 @@ class TyphurApiClient:
         if not isinstance(data, list):
             raise TyphurApiError("Unexpected device list response")
         for raw in data:
-            if raw.get("deviceType") not in SUPPORTED_DEVICE_TYPES:
-                _LOGGER.debug("Typhur: skipping device type %s", raw.get("deviceType"))
+            device_type = _device_type(raw)
+            if device_type is None:
+                _LOGGER.debug(
+                    "Typhur: skipping unsupported device %s (%s)",
+                    raw.get("deviceModel"),
+                    raw.get("deviceType"),
+                )
                 continue
             last_cmd = raw.get("lastStatusCmd") or {}
             server_time = last_cmd.get("serverTime")
@@ -177,7 +192,7 @@ class TyphurApiClient:
                 TyphurDevice(
                     device_id=str(raw.get("deviceId", "")),
                     device_sn=raw.get("deviceSn", ""),
-                    device_type=raw.get("deviceType", ""),
+                    device_type=device_type,
                     device_model=raw.get("deviceModel", ""),
                     device_name=raw.get("deviceName", ""),
                     sub_topics=raw.get("subTopics") or [],

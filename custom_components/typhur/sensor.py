@@ -15,13 +15,14 @@ from homeassistant.const import (
     UnitOfTemperature,
     UnitOfTime,
 )
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TyphurConfigEntry
 from .const import COOKING_MODE_MAP, COOKING_STATE_MAP
-from .coordinator import TyphurCoordinator, TyphurDeviceState
+from .coordinator import TyphurCoordinator, TyphurThermometerState
 from .entity import TyphurEntity
+from .thermometer import BASE_SENSORS, PROBE_SENSORS, ThermometerSensor
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -116,12 +117,41 @@ async def async_setup_entry(
 ) -> None:
     coordinator: TyphurCoordinator = entry.runtime_data
 
-    entities: list[TyphurSensorEntity] = []
-    for device_id in (coordinator.data or {}):
-        for desc in SENSOR_DESCRIPTIONS:
-            entities.append(TyphurSensorEntity(coordinator, device_id, desc))
-
+    entities: list[SensorEntity] = []
+    for device_id, state in (coordinator.data or {}).items():
+        if isinstance(state, TyphurThermometerState):
+            entities.extend(
+                ThermometerSensor(coordinator, device_id, desc) for desc in BASE_SENSORS
+            )
+        else:
+            entities.extend(
+                TyphurSensorEntity(coordinator, device_id, desc)
+                for desc in SENSOR_DESCRIPTIONS
+            )
     async_add_entities(entities)
+
+    # A sleeping base station does not list its probes, so add them when seen.
+    known_probes: set[tuple[str, int]] = set()
+
+    @callback
+    def _add_new_probes() -> None:
+        new = [
+            (device_id, probe)
+            for device_id, state in (coordinator.data or {}).items()
+            if isinstance(state, TyphurThermometerState)
+            for probe in range(len(state.probes))
+            if (device_id, probe) not in known_probes
+        ]
+        known_probes.update(new)
+        if new:
+            async_add_entities(
+                ThermometerSensor(coordinator, device_id, desc, probe)
+                for device_id, probe in new
+                for desc in PROBE_SENSORS
+            )
+
+    _add_new_probes()
+    entry.async_on_unload(coordinator.async_add_listener(_add_new_probes))
 
 
 class TyphurSensorEntity(TyphurEntity, SensorEntity):

@@ -1,6 +1,7 @@
 """Tests against a real Home Assistant core with the Typhur cloud mocked."""
 
 import asyncio
+import time
 from copy import deepcopy
 import ssl
 import threading
@@ -107,8 +108,11 @@ async def test_states_and_updates(hass, cloud):
     assert float(s("sensor.dome_target_temperature")) == pytest.approx(220)
     assert s("sensor.dome_remaining_time") == "106"
     assert s("binary_sensor.dome_cooking") == "on"
-    assert not [e for e in hass.states.async_entity_ids() if "sync" in e]
-    assert cloud.mqtt.call_args.kwargs["topics"] == ["device/AF04/222/pub"]
+    # The thermometer on the account must not get air fryer entities.
+    assert not [e for e in hass.states.async_entity_ids() if "sync" in e and "battery" not in e]
+    assert cloud.mqtt.call_args.kwargs["topics"] == [
+        "device/thermometer/111/pub", "device/AF04/222/pub",
+    ]
 
     report(entry, cookingState=4, curRemainingTime=0)
     await hass.async_block_till_done()
@@ -479,3 +483,91 @@ async def test_home_assistant_stop_disconnects(hass, cloud):
     await hass.async_block_till_done()
     cloud.mqtt.return_value.stop.assert_called_once()
     assert entry.runtime_data._reconnect_task is None
+
+
+# Captured from an EU Sync Dual (WT03), identifiers removed.
+IN_BASE = {"probeColor": "bright", "cookingState": "charging", "engagedStatus": False}
+OUT = {
+    "probeColor": "dark", "cookingState": "standby", "batteryValue": 100, "standbySec": 30,
+    "curTemperature": 854, "areaTemperature": [878, 864, 861, 855, 854],
+    "curAmbientTemperature": 820, "engagedStatus": False,
+}
+AWAKE = {
+    "globalStatus": "online", "batteryStatus": "normal", "batteryValue": 71, "wifiRssi": -59,
+    "lastSetTemperature": 1580, "probes": [OUT, IN_BASE],
+}
+
+
+def report_sync(entry, data):
+    entry.runtime_data.handle_mqtt_message(
+        "device/thermometer/111/pub",
+        {"cmdType": "WT03:status:report", "deviceId": 111, "cmdData": data},
+    )
+
+
+async def test_thermometer_wakes_up_and_sleeps(hass, cloud):
+    entry = await setup(hass)
+    s = lambda e: hass.states.get(f"sensor.sync_{e}").state
+    assert s("battery") == "unavailable"
+    assert hass.states.get("sensor.sync_probe_1_state") is None  # not listed yet
+
+    report_sync(entry, AWAKE)
+    await hass.async_block_till_done()
+    assert s("battery") == "71"
+    assert s("probe_1_state") == "standby"
+    assert s("probe_2_state") == "charging"
+    assert float(s("probe_1_core_temperature")) == pytest.approx(29.67, abs=0.01)
+    assert float(s("probe_1_ambient_temperature")) == pytest.approx(27.78, abs=0.01)
+    assert s("probe_2_core_temperature") == "unknown"
+    assert s("probe_1_remaining_time") == "unknown"
+    # Diagnostic sensors along the probe are off by default.
+    assert hass.states.get("sensor.sync_probe_1_area_temperature_1") is None
+
+    # Field names as in the Bluetooth protocol; not yet seen from the cloud.
+    cooking = {
+        **OUT, "cookingState": "cooking", "cookingMode": "smart", "curCookSec": 60,
+        "curRemainedSec": 600, "setParams": [{"setTemperature": 1580}],
+    }
+    report_sync(entry, {**AWAKE, "probes": [cooking, IN_BASE]})
+    await hass.async_block_till_done()
+    assert float(s("probe_1_target_temperature")) == pytest.approx(70)
+    assert s("probe_1_elapsed_time") == "60"
+    assert s("probe_1_remaining_time") == "600"
+
+    report_sync(entry, {"globalStatus": "offline"})
+    await hass.async_block_till_done()
+    assert s("battery") == s("probe_1_core_temperature") == "unavailable"
+    assert hass.states.get("sensor.dome_status").state == "cooking"
+
+
+async def test_old_meat_temperature_is_not_shown(hass, cloud):
+    """The cloud's last report may be old; only fresh temperatures count."""
+    now = time.time()
+    last = cloud.raw[0]["lastStatusCmd"]
+    last.update(cmdData=AWAKE, serverTime=(now - 600) * 1000)
+    entry = await setup(hass)
+    state = lambda: hass.states.get("sensor.sync_probe_1_core_temperature").state
+    assert state() == "unavailable"
+
+    last["serverTime"] = now * 1000
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert float(state()) == pytest.approx(29.67, abs=0.01)
+
+    # The base goes silent mid-cook while MQTT stays up.
+    entry.runtime_data._handle_mqtt_connected()
+    entry.runtime_data.data["111"].last_updated -= 61
+    last["serverTime"] = (now - 61) * 1000
+    await entry.runtime_data.async_refresh()
+    await hass.async_block_till_done()
+    assert state() == "unavailable"
+
+    report_sync(entry, AWAKE)
+    await hass.async_block_till_done()
+    assert float(state()) == pytest.approx(29.67, abs=0.01)
+
+
+async def test_account_with_only_a_thermometer(hass, cloud):
+    del cloud.raw[1]
+    entry = await setup(hass)
+    assert entry.state is ConfigEntryState.LOADED

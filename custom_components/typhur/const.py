@@ -19,8 +19,14 @@ DEFAULT_COUNTRY_BY_REGION: dict[str, str] = {
     "eu": "NO",
 }
 
-# Only air fryers are supported; thermometers share the same account and cloud.
-SUPPORTED_DEVICE_TYPE = "airfryer"
+# deviceType values in the cloud's device list
+DEVICE_TYPE_AIR_FRYER = "airfryer"
+DEVICE_TYPE_THERMOMETER = "thermometer"
+SUPPORTED_DEVICE_TYPES = (DEVICE_TYPE_AIR_FRYER, DEVICE_TYPE_THERMOMETER)
+
+# cookingState of a probe that is in the base. All other values, "standby"
+# included, mean that it is out and measuring.
+PROBE_IDLE_STATES = (None, "charging", "charged")
 
 # Extracted from Typhur APK
 SIGN_CONSTANT = "7d02d81bd7f4483a9a0ac580f2b6ad44"

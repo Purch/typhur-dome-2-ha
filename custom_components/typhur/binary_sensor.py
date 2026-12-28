@@ -14,7 +14,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import TyphurConfigEntry
-from .coordinator import TyphurCoordinator
+from .coordinator import TyphurCoordinator, TyphurThermometerState
 from .entity import TyphurEntity
 
 
@@ -61,7 +61,9 @@ async def async_setup_entry(
     coordinator: TyphurCoordinator = entry.runtime_data
 
     entities: list[TyphurBinarySensorEntity] = []
-    for device_id in (coordinator.data or {}):
+    for device_id, state in (coordinator.data or {}).items():
+        if isinstance(state, TyphurThermometerState):
+            continue
         for desc in BINARY_SENSOR_DESCRIPTIONS:
             entities.append(TyphurBinarySensorEntity(coordinator, device_id, desc))
 

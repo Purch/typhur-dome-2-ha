@@ -15,10 +15,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 
 from .api import MqttCredentials, TyphurApiClient, TyphurAuthError, TyphurApiError, TyphurDevice
 from .const import (
+    DEVICE_TYPE_THERMOMETER,
     DOMAIN,
     FALLBACK_POLL_INTERVAL,
     MQTT_INITIAL_RECONNECT_DELAY,
     MQTT_MAX_RECONNECT_DELAY,
+    PROBE_IDLE_STATES,
     STALE_COOKING_SECONDS,
     STALE_IDLE_SECONDS,
     TOKEN_REFRESH_INTERVAL,
@@ -43,7 +45,9 @@ class TyphurDeviceState:
         self.last_updated = time.monotonic()
         self.reachable = True
 
-    def update_from_rest(self, cmd_data: dict[str, Any]) -> None:
+    def update_from_rest(
+        self, cmd_data: dict[str, Any], reported_at: float | None = None
+    ) -> None:
         """Apply the cloud's last known state, which may itself be old."""
         if self.is_in_cook_session and cmd_data == self.raw:
             # The fryer reports every ~2s until the program is ended, even when
@@ -176,6 +180,41 @@ class TyphurDeviceState:
         return self.error_code != 0
 
 
+class TyphurThermometerState(TyphurDeviceState):
+    """State of a base station; the temperatures belong to its probes."""
+
+    @property
+    def probes(self) -> list[dict[str, Any]]:
+        return self.raw.get("probes") or []
+
+    @property
+    def is_in_cook_session(self) -> bool:
+        """True while a probe is out of the base, i.e. temperatures matter."""
+        return any(p.get("cookingState") not in PROBE_IDLE_STATES for p in self.probes)
+
+    def update_from_rest(
+        self, cmd_data: dict[str, Any], reported_at: float | None = None
+    ) -> None:
+        """Apply the cloud's last known state unless its temperatures are old."""
+        self.update(cmd_data)
+        if (
+            self.is_in_cook_session
+            and reported_at is not None
+            and time.time() - reported_at > STALE_COOKING_SECONDS
+        ):
+            # A frozen meat temperature is worse than none.
+            self.reachable = False
+
+
+def _create_state(device: TyphurDevice) -> TyphurDeviceState:
+    """Return the state object for the type of the device."""
+    if device.device_type != DEVICE_TYPE_THERMOMETER:
+        return TyphurDeviceState(device)
+    state = TyphurThermometerState(device)
+    state.update_from_rest(device.last_state, device.last_state_at)
+    return state
+
+
 class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
     """
     Central coordinator for the Typhur integration.
@@ -221,7 +260,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         await self._discover_devices()
         if not self._devices:
             raise ConfigEntryNotReady(
-                "No air fryer found on the account; check the account country"
+                "No supported device found on the account; check the account country"
             )
         await self._start_mqtt()
         # Also covers a first connection that never succeeds: paho reports no
@@ -286,9 +325,9 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         for dev in devices:
             state = current.get(dev.device_id)
             if state is None:
-                state = TyphurDeviceState(dev)
+                state = _create_state(dev)
             elif state in silent and state.last_updated <= started:
-                state.update_from_rest(dev.last_state)
+                state.update_from_rest(dev.last_state, dev.last_state_at)
             # else: MQTT has reported something newer than REST
             result[dev.device_id] = state
 
@@ -361,7 +400,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         states: dict[str, TyphurDeviceState] = {}
         existing = self.data or {}
         for dev in devices:
-            state = existing.get(dev.device_id) or TyphurDeviceState(dev)
+            state = existing.get(dev.device_id) or _create_state(dev)
             # Seed with REST-provided last state if we have nothing yet
             if not state.raw:
                 state.update(dev.last_state)

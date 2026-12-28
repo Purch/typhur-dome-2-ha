@@ -9,7 +9,7 @@
 > It may break if Typhur changes their backend without notice.
 
 > **Fork** of [skontzias1/typhur-dome-2-ha](https://github.com/skontzias1/typhur-dome-2-ha) with working EU accounts.
-> Changes in 0.2.0: account country setting, corrected cooking modes, thermometers on the same account are ignored,
+> 0.3.0 adds Sync thermometers. Changes in 0.2.0: account country setting, corrected cooking modes,
 > verified TLS to the MQTT broker, re-login and password renewal, reconnects that keep retrying,
 > REST check when the fryer goes silent, Finnish translation and tests.
 
@@ -23,8 +23,10 @@ Connects the **Typhur Dome 2** air fryer to Home Assistant via cloud MQTT (AWS I
 |--------|-----------|--------|
 | Typhur Dome 2 (sold as AF03 or AF04) | AF04 in the cloud | ✅ Confirmed working (US, EU) |
 | Typhur Dome (original) | TBD | Likely compatible — untested |
+| Typhur Sync Dual thermometer | WT03 | ✅ Temperatures confirmed (EU); target and cook times not yet seen from the cloud |
+| Other Typhur Sync thermometers | — | Should work if they use the same report — untested |
 
-Other Typhur devices (Sync thermometers, etc.) use the same cloud stack but are not yet exposed by this integration.
+A thermometer needs its base station on Wi-Fi. Away from Wi-Fi, use a Bluetooth integration instead.
 
 ---
 
@@ -98,6 +100,23 @@ HA will log in, discover your devices, and start listening for updates. All enti
 | `binary_sensor.*_basket` | Basket has been removed | `door` |
 | `binary_sensor.*_error` | Device is reporting an error | `problem` |
 | `binary_sensor.*_preheating` | Device is in preheat phase | — |
+
+#### Thermometer sensors
+
+A thermometer reports about every 20 seconds. `N` is the number of the probe. Probe sensors appear when the base station is first online, and everything is unavailable while it is off or asleep.
+
+| Entity | Description | Unit |
+|--------|-------------|------|
+| `sensor.*_probe_N_core_temperature` | Temperature of the food | °F / °C |
+| `sensor.*_probe_N_ambient_temperature` | Temperature around the probe | °F / °C |
+| `sensor.*_probe_N_target_temperature` | Set target temperature | °F / °C |
+| `sensor.*_probe_N_state` | `charging` / `charged` in the base, `standby` when taken out; cooking states are passed on as reported | — |
+| `sensor.*_probe_N_cooking_mode` | Cooking mode as reported | — |
+| `sensor.*_probe_N_elapsed_time`, `*_remaining_time` | Cook times | s |
+| `sensor.*_probe_N_battery`, `sensor.*_battery` | Battery of the probe and of the base station | % |
+| `sensor.*_probe_N_area_temperature_1`…`5`, `sensor.*_wifi_signal` | Diagnostics, disabled by default | °F / °C, dBm |
+
+If a probe is out of the base and no report arrives for a minute, its sensors become unavailable rather than show an old temperature.
 
 ---
 

@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect to Typhur Dome 2",
+        "title": "Connect to Typhur",
         "description": "Enter your Typhur account credentials.",
         "data": {
           "email": "Email address",
@@ -33,7 +33,7 @@
     "error": {
       "invalid_auth": "Invalid email or password.",
       "cannot_connect": "Could not connect to the Typhur cloud. Check your internet connection.",
-      "no_devices": "No Typhur air fryer found on this account. Check the account country.",
+      "no_devices": "No supported Typhur device found on this account. Check the account country.",
       "unknown": "Unexpected error — check the Home Assistant logs."
     },
     "abort": {
@@ -95,6 +95,53 @@
       },
       "cooking_stage": {
         "name": "Cooking stage"
+      },
+      "wifi_signal": {
+        "name": "Wi-Fi signal"
+      },
+      "probe_core_temperature": {
+        "name": "Probe {probe} core temperature"
+      },
+      "probe_ambient_temperature": {
+        "name": "Probe {probe} ambient temperature"
+      },
+      "probe_target_temperature": {
+        "name": "Probe {probe} target temperature"
+      },
+      "probe_state": {
+        "name": "Probe {probe} state",
+        "state": {
+          "charging": "Charging",
+          "charged": "Charged",
+          "standby": "Standby"
+        }
+      },
+      "probe_cooking_mode": {
+        "name": "Probe {probe} cooking mode"
+      },
+      "probe_elapsed_time": {
+        "name": "Probe {probe} elapsed time"
+      },
+      "probe_remaining_time": {
+        "name": "Probe {probe} remaining time"
+      },
+      "probe_battery": {
+        "name": "Probe {probe} battery"
+      },
+      "probe_area_temperature_1": {
+        "name": "Probe {probe} area temperature 1"
+      },
+      "probe_area_temperature_2": {
+        "name": "Probe {probe} area temperature 2"
+      },
+      "probe_area_temperature_3": {
+        "name": "Probe {probe} area temperature 3"
+      },
+      "probe_area_temperature_4": {
+        "name": "Probe {probe} area temperature 4"
+      },
+      "probe_area_temperature_5": {
+        "name": "Probe {probe} area temperature 5"
       }
     },
     "binary_sensor": {

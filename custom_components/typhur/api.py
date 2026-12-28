@@ -19,7 +19,7 @@ from .const import (
     APP_ID,
     APP_VERSION,
     SIGN_CONSTANT,
-    SUPPORTED_DEVICE_TYPE,
+    SUPPORTED_DEVICE_TYPES,
     TYPHUR_API_BY_REGION,
 )
 
@@ -38,6 +38,8 @@ class TyphurDevice:
     device_name: str
     sub_topics: list[str] = field(default_factory=list)
     last_state: dict[str, Any] = field(default_factory=dict)
+    # When the cloud received last_state (Unix time)
+    last_state_at: float | None = None
 
 
 @dataclass
@@ -159,17 +161,18 @@ class TyphurApiClient:
     # ── Device list ───────────────────────────────────────────────────────
 
     async def async_get_devices(self) -> list[TyphurDevice]:
-        """Return the air fryers bound to this account."""
+        """Return the supported devices bound to this account."""
         data = await self._authed_request("/app/device/bind/list")
 
         devices: list[TyphurDevice] = []
         if not isinstance(data, list):
             raise TyphurApiError("Unexpected device list response")
         for raw in data:
-            if raw.get("deviceType") != SUPPORTED_DEVICE_TYPE:
+            if raw.get("deviceType") not in SUPPORTED_DEVICE_TYPES:
                 _LOGGER.debug("Typhur: skipping device type %s", raw.get("deviceType"))
                 continue
             last_cmd = raw.get("lastStatusCmd") or {}
+            server_time = last_cmd.get("serverTime")
             devices.append(
                 TyphurDevice(
                     device_id=str(raw.get("deviceId", "")),
@@ -179,6 +182,7 @@ class TyphurApiClient:
                     device_name=raw.get("deviceName", ""),
                     sub_topics=raw.get("subTopics") or [],
                     last_state=last_cmd.get("cmdData") or {},
+                    last_state_at=server_time / 1000 if server_time else None,
                 )
             )
         return devices

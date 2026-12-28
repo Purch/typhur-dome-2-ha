@@ -2,7 +2,7 @@
   "config": {
     "step": {
       "user": {
-        "title": "Yhdistä Typhur Dome 2",
+        "title": "Yhdistä Typhur",
         "description": "Anna Typhur-tilisi tunnukset.",
         "data": {
           "email": "Sähköposti",
@@ -33,7 +33,7 @@
     "error": {
       "invalid_auth": "Väärä sähköposti tai salasana.",
       "cannot_connect": "Typhurin pilveen ei saatu yhteyttä.",
-      "no_devices": "Tililtä ei löytynyt Typhur-airfryeria. Tarkista tilin maa.",
+      "no_devices": "Tililtä ei löytynyt tuettua Typhur-laitetta. Tarkista tilin maa.",
       "unknown": "Odottamaton virhe, katso Home Assistantin loki."
     },
     "abort": {
@@ -95,6 +95,53 @@
       },
       "cooking_stage": {
         "name": "Ohjelman osa"
+      },
+      "wifi_signal": {
+        "name": "WLAN-signaali"
+      },
+      "probe_core_temperature": {
+        "name": "Anturi {probe} sisälämpötila"
+      },
+      "probe_ambient_temperature": {
+        "name": "Anturi {probe} ympäristön lämpötila"
+      },
+      "probe_target_temperature": {
+        "name": "Anturi {probe} tavoitelämpötila"
+      },
+      "probe_state": {
+        "name": "Anturi {probe} tila",
+        "state": {
+          "charging": "Latautuu",
+          "charged": "Ladattu",
+          "standby": "Valmiustila"
+        }
+      },
+      "probe_cooking_mode": {
+        "name": "Anturi {probe} kypsennystapa"
+      },
+      "probe_elapsed_time": {
+        "name": "Anturi {probe} kulunut aika"
+      },
+      "probe_remaining_time": {
+        "name": "Anturi {probe} jäljellä oleva aika"
+      },
+      "probe_battery": {
+        "name": "Anturi {probe} akku"
+      },
+      "probe_area_temperature_1": {
+        "name": "Anturi {probe} mittauskohta 1"
+      },
+      "probe_area_temperature_2": {
+        "name": "Anturi {probe} mittauskohta 2"
+      },
+      "probe_area_temperature_3": {
+        "name": "Anturi {probe} mittauskohta 3"
+      },
+      "probe_area_temperature_4": {
+        "name": "Anturi {probe} mittauskohta 4"
+      },
+      "probe_area_temperature_5": {
+        "name": "Anturi {probe} mittauskohta 5"
       }
     },
     "binary_sensor": {

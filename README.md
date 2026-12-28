@@ -120,12 +120,12 @@ Typhur uses a proprietary REST API hosted at `api.iot.typhur.com` (US) or `api.i
 After authentication the integration:
 1. Calls `/app/device/bind/list` to discover paired devices and their MQTT topic paths (`device/{model}/{device_id}/pub`)
 2. Calls `/app/mqtt/cert/apply` to obtain a time-limited PKCS#12 client certificate bundle from the Typhur CDN
-3. Connects to the Typhur AWS IoT broker at `a2rac2pr1im2vr-ats.iot.us-west-2.amazonaws.com:8883` using mutual TLS
-4. Subscribes to each device's pub topic and receives `AF04:status:report` messages approximately every 2 seconds while the device is cooking
+3. Connects to the Typhur AWS IoT broker given by the API (US: `a2rac2pr1im2vr-ats.iot.us-west-2.amazonaws.com:8883`) using mutual TLS
+4. Subscribes to each device's pub topic and receives `AF04:status:report` messages approximately every 2 seconds during a cook, pauses included
 
 ### REST fallback
 
-When MQTT is unavailable (network blip, cert expiry, broker maintenance) the integration automatically falls back to polling `/app/device/bind/list` every 30 seconds. The `lastStatusCmd` field in that response contains the last known device state.
+When MQTT is unavailable (network blip, cert expiry, broker maintenance) the integration automatically falls back to polling `/app/device/bind/list` every 30 seconds. It also asks REST when a fryer has gone silent while MQTT is up. The `lastStatusCmd` field in that response contains the last known device state.
 
 ### Connection lifecycle
 
@@ -162,7 +162,7 @@ This version is **read-only** — it does not support starting, stopping, pausin
 
 The following mappings were established from live captures of a Typhur Dome 2. They need validation across more cooking modes:
 
-- **`cookingMode` integers** — taken from [CLIronChef](https://github.com/sidkandan/CLIronChef); 1 (Air Fry) and 3 (Grill) are confirmed by live capture
+- **`cookingMode` integers** — taken from [CLIronChef](https://github.com/sidkandan/CLIronChef); 1 (Air Fry), 3 (Grill) and 8 (Wings) are confirmed on a real device
 - **`cookingState` values 1, 2, 5, 6** — inferred from context; only 0 (paused), 3 (cooking), and 4 (done) are confirmed
 
 If you observe unexpected state labels, please [open an issue](https://github.com/skontzias1/typhur-dome-2-ha/issues) with the raw MQTT payload from the probe script.

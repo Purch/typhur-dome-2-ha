@@ -451,7 +451,9 @@ async def test_silent_fryer_does_not_affect_the_other(hass, cloud):
     assert (s("sensor.dome_status"), s("sensor.second_status")) == ("done", "unavailable")
 
 
-async def test_unplugged_fryer_does_not_cook_forever(hass, cloud):
+@pytest.mark.parametrize("changes", [{}, {"cookingState": 0, "curBasketState": 1}])
+async def test_unplugged_fryer_does_not_cook_forever(hass, cloud, changes):
+    cloud.raw[1]["lastStatusCmd"]["cmdData"] = {**COOKING, **changes}
     entry = await setup(hass)
     c = entry.runtime_data
     c._handle_mqtt_connected()

@@ -54,8 +54,8 @@ COOKING_STATE_MAP: dict[int, str] = {
 }
 
 # ── cookingMode integer → preset name ─────────────────────────────────────
-# IDs as documented by the CLIronChef project for AF04; 3 = Grill is also
-# confirmed by a live capture of an EU Dome 2.
+# IDs as documented by the CLIronChef project for AF04. 1, 3 and 8 are also
+# confirmed on a real Dome 2.
 COOKING_MODE_MAP: dict[int, str] = {
     1: "Air Fry",
     2: "Toast",

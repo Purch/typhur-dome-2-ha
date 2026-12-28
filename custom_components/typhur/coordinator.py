@@ -45,12 +45,9 @@ class TyphurDeviceState:
 
     def update_from_rest(self, cmd_data: dict[str, Any]) -> None:
         """Apply the cloud's last known state, which may itself be old."""
-        if (
-            self.is_in_cook_session
-            and self.cooking_state in (1, 3)
-            and cmd_data == self.raw
-        ):
-            # Counters move while preheating or cooking, so this is a snapshot, not news.
+        if self.is_in_cook_session and cmd_data == self.raw:
+            # The fryer reports every ~2s until the program is ended, even when
+            # paused or with the basket out. Unchanged data is an old snapshot.
             if self.is_stale():
                 self.reachable = False
             return
@@ -186,6 +183,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
     Data flow:
       Primary  — Typhur cloud MQTT (AWS IoT, ~2s push updates while cooking)
       Fallback — REST poll of /app/device/bind/list every 30s when MQTT is down
+                 or a fryer has gone silent
     """
 
     def __init__(
@@ -249,8 +247,7 @@ class TyphurCoordinator(DataUpdateCoordinator[dict[str, TyphurDeviceState]]):
         """
         Called by the coordinator on the update_interval schedule.
 
-        When MQTT is healthy this is effectively a no-op (data comes via push);
-        when MQTT is down it becomes the primary data source.
+        A no-op while MQTT is up and every fryer reports; otherwise REST fills in.
         """
         current = self.data or {}
         # With MQTT up, only silent fryers need REST; its answer may be older

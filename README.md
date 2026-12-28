@@ -21,13 +21,39 @@ Connects **Typhur** air fryers and Sync thermometers to Home Assistant via cloud
 
 | Device | Model code in the cloud | Status |
 |--------|-------------------------|--------|
-| Dome 2 air fryer (sold as AF03 or AF04) | AF04 | ✅ Confirmed (US, EU) |
+| Dome 2 air fryer (AF03 on the EU label) | AF04 | ✅ Confirmed (US, EU) |
 | Sync Dual thermometer | WT03 | ✅ Temperatures confirmed (EU); target and cook times not yet seen from the cloud |
 | Sync One, One Pro, Quad, Gold Lite, Gold Dual, Gold Quad thermometers | WT01, WT13, WT08, WT10, WT05, WT04 | Should work, same report — untested |
 | Sync Air Fryer | AF13 | Should work for basic values — untested; programs are shown as numbers (`mode_5`) and the built-in probe is not read |
 | Sync Oven, coffee machine, sous vide | CV, CM, SV | ❌ Skipped: their reports are unknown |
 
 A thermometer needs its base station on Wi-Fi. Away from Wi-Fi, use a Bluetooth integration instead.
+
+### Model codes
+
+The code on the label, in the shop and in the cloud can differ for the same device. The integration uses the cloud code, shown as the model ID on the device page in Home Assistant.
+
+**Dome air fryers**
+
+| Code | Where it is seen |
+|------|------------------|
+| AF03 | Rating label of the European Dome 2 (220–240 V, 50/60 Hz, 1850 W) |
+| AF04 | What the cloud calls the Dome 2, including the European unit labelled AF03 |
+| AF05 | Address of the Dome 2 page in Typhur's US shop; its cloud code is not known |
+
+The original Dome has not been tested and its cloud code is not confirmed. Any model whose cloud code starts with `AF` is set up as an air fryer, so it may work.
+
+**Sync thermometers**
+
+| Probes | Silver | Gold |
+|--------|--------|------|
+| 1 | Sync One, WT01 | Sync Gold Lite, WT10 |
+| 2 | Sync Dual, WT03 | Sync Gold Dual, WT05 |
+| 4 | Sync Quad, WT08 | Sync Gold Quad, WT04 |
+
+The Sync One Pro is WT13. Only WT03 has been checked on a real device (label and cloud agree); the other codes come from public projects.
+
+If your device has another code, please open an issue with the code on its label and the model ID shown in Home Assistant.
 
 ---
 
@@ -104,7 +130,7 @@ HA will log in, discover your devices, and start listening for updates. All enti
 
 #### Thermometer sensors
 
-A thermometer reports about every 20 seconds. `N` is the number of the probe. Probe sensors appear when the base station is first online, and everything is unavailable while it is off or asleep.
+A thermometer reports about every 20 seconds. `N` is the number of the probe. Probe sensors appear when the base station is first online, and everything is unavailable while it is off or asleep. The base also goes offline while it charges with its screen off.
 
 | Entity | Description | Unit |
 |--------|-------------|------|

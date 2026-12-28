@@ -535,6 +535,13 @@ async def test_thermometer_wakes_up_and_sleeps(hass, cloud):
     assert s("probe_1_elapsed_time") == "60"
     assert s("probe_1_remaining_time") == "600"
 
+    # Out of range: the last temperature must not stay; the slot follows the colour.
+    report_sync(entry, {**AWAKE, "probes": [IN_BASE, {**OUT, "cookingState": "lost"}]})
+    await hass.async_block_till_done()
+    assert s("probe_1_state") == "lost"
+    assert s("probe_1_core_temperature") == "unknown"
+    assert s("probe_2_state") == "charging"
+
     report_sync(entry, {"globalStatus": "offline"})
     await hass.async_block_till_done()
     assert s("battery") == s("probe_1_core_temperature") == "unavailable"
@@ -580,7 +587,8 @@ async def test_other_models(hass, cloud):
     cloud.raw += [
         {"deviceId": 333, "deviceType": "WT08", "deviceModel": "WT08", "deviceName": "Quad",
          "subTopics": ["device/WT08/333/pub"],
-         "lastStatusCmd": status({**AWAKE, "probes": [IN_BASE] * 4})},
+         "lastStatusCmd": status({**AWAKE, "probes": [
+             {**IN_BASE, "probeColor": f"probe{n}"} for n in range(1, 5)]})},
         {"deviceId": 444, "deviceType": "airfryer", "deviceModel": "AF13", "deviceName": "Basket",
          "lastStatusCmd": status(COOKING)},
         {"deviceId": 555, "deviceType": "oven", "deviceModel": "CV03", "deviceName": "Oven",

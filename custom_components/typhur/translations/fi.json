@@ -118,7 +118,12 @@
           "cooking": "Kypsentää",
           "remove_from_heat": "Ota pois lämmöltä",
           "resting": "Vetäytyy",
-          "ready": "Valmis"
+          "ready": "Valmis",
+          "remove": "Ota pois lämmöltä",
+          "searching": "Etsii yhteyttä",
+          "lost": "Ei yhteyttä",
+          "overheat": "Ylikuumenee",
+          "error": "Virhe"
         }
       },
       "probe_cooking_mode": {

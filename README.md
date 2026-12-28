@@ -23,7 +23,7 @@ Connects **Typhur** air fryers and Sync thermometers to Home Assistant via cloud
 |--------|-------------------------|--------|
 | Dome 2 air fryer (sold as AF03 or AF04) | AF04 | ✅ Confirmed (US, EU) |
 | Sync Dual thermometer | WT03 | ✅ Temperatures confirmed (EU); target and cook times not yet seen from the cloud |
-| Sync One, One Pro, Quad, Gold Dual, Gold Quad thermometers | WT01, WT13, WT08, WT05, WT04 | Should work, same report — untested |
+| Sync One, One Pro, Quad, Gold Lite, Gold Dual, Gold Quad thermometers | WT01, WT13, WT08, WT10, WT05, WT04 | Should work, same report — untested |
 | Sync Air Fryer | AF13 | Should work for basic values — untested; programs are shown as numbers (`mode_5`) and the built-in probe is not read |
 | Sync Oven, coffee machine, sous vide | CV, CM, SV | ❌ Skipped: their reports are unknown |
 
@@ -111,7 +111,7 @@ A thermometer reports about every 20 seconds. `N` is the number of the probe. Pr
 | `sensor.*_probe_N_core_temperature` | Temperature of the food | °F / °C |
 | `sensor.*_probe_N_ambient_temperature` | Temperature around the probe | °F / °C |
 | `sensor.*_probe_N_target_temperature` | Set target temperature | °F / °C |
-| `sensor.*_probe_N_state` | `charging` / `charged` in the base, `standby` when taken out; then `cooking`, `remove_from_heat`, `resting` and `ready` according to CLIronChef | — |
+| `sensor.*_probe_N_state` | `charging` / `charged` in the base, `standby` when taken out; then for example `cooking`, `remove`, `resting` and `ready`; `lost` when the base has no contact with the probe | — |
 | `sensor.*_probe_N_cooking_mode` | Cooking mode as reported | — |
 | `sensor.*_probe_N_elapsed_time`, `*_remaining_time` | Cook times | s |
 | `sensor.*_probe_N_battery`, `sensor.*_battery` | Battery of the probe and of the base station | % |

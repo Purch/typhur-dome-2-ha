@@ -21,6 +21,7 @@ from .const import (
     MQTT_INITIAL_RECONNECT_DELAY,
     MQTT_MAX_RECONNECT_DELAY,
     PROBE_IDLE_STATES,
+    PROBE_SLOTS,
     STALE_COOKING_SECONDS,
     STALE_IDLE_SECONDS,
     TOKEN_REFRESH_INTERVAL,
@@ -184,13 +185,19 @@ class TyphurThermometerState(TyphurDeviceState):
     """State of a base station; the temperatures belong to its probes."""
 
     @property
-    def probes(self) -> list[dict[str, Any]]:
-        return self.raw.get("probes") or []
+    def probes(self) -> dict[int, dict[str, Any]]:
+        """The reported probes by their slot in the base."""
+        return {
+            PROBE_SLOTS.get(probe.get("probeColor"), index): probe
+            for index, probe in enumerate(self.raw.get("probes") or [])
+        }
 
     @property
     def is_in_cook_session(self) -> bool:
         """True while a probe is out of the base, i.e. temperatures matter."""
-        return any(p.get("cookingState") not in PROBE_IDLE_STATES for p in self.probes)
+        return any(
+            p.get("cookingState") not in PROBE_IDLE_STATES for p in self.probes.values()
+        )
 
     def update_from_rest(
         self, cmd_data: dict[str, Any], reported_at: float | None = None

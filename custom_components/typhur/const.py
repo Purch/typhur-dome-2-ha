@@ -39,6 +39,7 @@ MODEL_NAMES: dict[str, str] = {
     "WT04": "Sync Gold Quad",
     "WT05": "Sync Gold Dual",
     "WT08": "Sync Quad",
+    "WT10": "Sync Gold Lite",
     "WT13": "Sync One Pro",
 }
 
@@ -48,6 +49,19 @@ MODELS_WITH_OTHER_COOKING_MODES = ("AF13", "AF14")
 # cookingState of a probe that is in the base. All other values, "standby"
 # included, mean that it is out and measuring.
 PROBE_IDLE_STATES = (None, "charging", "charged")
+
+# The base has no contact with the probe, so any temperature is an old one.
+PROBE_LOST_STATES = ("lost", "searching")
+
+# probeColor → slot in the base; two-probe bases use colours, others numbers.
+PROBE_SLOTS: dict[str, int] = {
+    "dark": 0,
+    "bright": 1,
+    "probe1": 0,
+    "probe2": 1,
+    "probe3": 2,
+    "probe4": 3,
+}
 
 # Extracted from Typhur APK
 SIGN_CONSTANT = "7d02d81bd7f4483a9a0ac580f2b6ad44"

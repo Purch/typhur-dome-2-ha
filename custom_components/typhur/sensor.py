@@ -143,7 +143,7 @@ async def async_setup_entry(
             (device_id, probe)
             for device_id, state in (coordinator.data or {}).items()
             if isinstance(state, TyphurThermometerState)
-            for probe in range(len(state.probes))
+            for probe in state.probes
             if (device_id, probe) not in known_probes
         ]
         known_probes.update(new)

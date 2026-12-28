@@ -20,13 +20,19 @@ from homeassistant.const import (
     UnitOfTime,
 )
 
-from .const import TEMPERATURE_DIVISOR
+from .const import PROBE_LOST_STATES, TEMPERATURE_DIVISOR
 from .coordinator import TyphurCoordinator, TyphurThermometerState
 from .entity import TyphurEntity
 
 
 def _temperature(value: Any) -> float | None:
     return value / TEMPERATURE_DIVISOR if isinstance(value, (int, float)) else None
+
+
+def _measured(probe: dict[str, Any], field: str) -> float | None:
+    if probe.get("cookingState") in PROBE_LOST_STATES:
+        return None
+    return _temperature(probe.get(field))
 
 
 def _seconds(value: Any) -> int | None:
@@ -39,6 +45,8 @@ def _target(probe: dict[str, Any]) -> float | None:
 
 
 def _area(probe: dict[str, Any], index: int) -> float | None:
+    if probe.get("cookingState") in PROBE_LOST_STATES:
+        return None
     areas = probe.get("areaTemperature") or []
     return _temperature(areas[index]) if index < len(areas) else None
 
@@ -97,9 +105,9 @@ BASE_SENSORS: tuple[ThermometerSensorDescription, ...] = (
 )
 
 PROBE_SENSORS: tuple[ThermometerSensorDescription, ...] = (
-    _temperature_sensor("core_temperature", lambda p: _temperature(p.get("curTemperature"))),
+    _temperature_sensor("core_temperature", lambda p: _measured(p, "curTemperature")),
     _temperature_sensor(
-        "ambient_temperature", lambda p: _temperature(p.get("curAmbientTemperature"))
+        "ambient_temperature", lambda p: _measured(p, "curAmbientTemperature")
     ),
     _temperature_sensor("target_temperature", _target),
     # The five sensors along the probe; the core temperature sums them up.
@@ -164,6 +172,6 @@ class ThermometerSensor(TyphurEntity, SensorEntity):
             return None
         if self._probe is None:
             return self.entity_description.value_fn(state.raw)
-        if self._probe >= len(state.probes):
+        if (probe := state.probes.get(self._probe)) is None:
             return None
-        return self.entity_description.value_fn(state.probes[self._probe])
+        return self.entity_description.value_fn(probe)
